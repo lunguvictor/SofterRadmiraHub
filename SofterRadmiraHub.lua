@@ -23,6 +23,26 @@ local trainbot = {
 }
 local ev = require("lib.samp.events")
 
+ffi.cdef[[
+void keybd_event(unsigned char bVk, unsigned char bScan, unsigned long dwFlags, unsigned long dwExtraInfo);
+]]
+
+-- Real Windows key events so overlay tools (NohBoard) can see the train autopilot keys.
+trainbot.keyDown = {}
+trainbot.keyScan = { [0x57] = 0x11, [0x53] = 0x1F } -- W, S
+
+function trainbot.showKey(vk, down)
+    if (trainbot.keyDown[vk] or false) == down then return end
+    if down and (sampIsChatInputActive() or sampIsDialogActive()) then return end
+    trainbot.keyDown[vk] = down
+    ffi.C.keybd_event(vk, trainbot.keyScan[vk] or 0, down and 0 or 2, 0)
+end
+
+function trainbot.releaseKeys()
+    trainbot.showKey(0x57, false)
+    trainbot.showKey(0x53, false)
+end
+
 local math_floor = math.floor
 local math_abs   = math.abs
 local math_cos   = math.cos
@@ -1260,18 +1280,23 @@ function trainbot.stop()
     trainbot.dissync = false
     setGameKeyState(16, 0)
     setGameKeyState(14, 0)
+    trainbot.releaseKeys()
 end
 
 local function trainbotBrake()
     setGameKeyState(16, 0)
     setGameKeyState(14, 255)
     writeMemory(0xB73458 + 0x1C, 1, 255, false)
+    trainbot.showKey(0x57, false)
+    trainbot.showKey(0x53, true) -- S
 end
 
 local function trainbotAccelerate()
     setGameKeyState(14, 0)
     setGameKeyState(16, 255)
     writeMemory(0xB73458 + 0x20, 1, 255, false)
+    trainbot.showKey(0x53, false)
+    trainbot.showKey(0x57, true) -- W
 end
 
 -- Learns the real braking deceleration (m/s^2) while the brake is held.
@@ -1300,6 +1325,7 @@ function trainbot.update()
         trainbot.brakeSample = nil
         setGameKeyState(16, 0)
         setGameKeyState(14, 0)
+        trainbot.releaseKeys()
         return
     end
 
@@ -1340,6 +1366,7 @@ function trainbot.update()
         else
             setGameKeyState(14, 0)
             setGameKeyState(16, 0)
+            trainbot.releaseKeys()
         end
     else
         if checkpoint.active then
@@ -1351,6 +1378,8 @@ function trainbot.update()
             trainbotBrake()
         elseif speed < cruise then
             trainbotAccelerate()
+        else
+            trainbot.releaseKeys()
         end
     end
 
@@ -4521,6 +4550,7 @@ end
 function onScriptTerminate(scr, quitGame)
     if scr == thisScript() then
         trainbot.stop()
+        trainbot.releaseKeys()
         Ohota.autoYClicker:Stop()
         Ohota.enabled = false
         if shkola then shkola.enabled[0] = false end
