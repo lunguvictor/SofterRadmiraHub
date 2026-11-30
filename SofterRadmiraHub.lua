@@ -353,6 +353,7 @@ local DEFAULTS = {
     TelegramDisconnect = true,
     TelegramAdmin = true,
     MetFound = 93, MetSearchTime = 90, MetHold = 1.3,
+    UgonDelay = 100,
 }
 
 local config = inicfg.load({ Settings = DEFAULTS }, INI_NAME)
@@ -489,6 +490,7 @@ local S = {
     metFound = imgui.new.int(tonumber(cs.MetFound) or 93),
     metTime = imgui.new.int(tonumber(cs.MetSearchTime) or 90),
     metHold = imgui.new.float(tonumber(cs.MetHold) or 1.3),
+    ugonDelay = imgui.new.int(tonumber(cs.UgonDelay) or 100),
 }
 
 local dirty, lastSave = false, 0
@@ -518,6 +520,7 @@ local function save_config()
     cs.TelegramDisconnect = S.telegramDisconnect[0]
     cs.TelegramAdmin = S.telegramAdmin[0]
     cs.MetFound, cs.MetSearchTime, cs.MetHold = S.metFound[0], S.metTime[0], S.metHold[0]
+    cs.UgonDelay = S.ugonDelay[0]
     inicfg.save(config, INI_NAME)
     dirty = false
     lastSave = os.clock()
@@ -2716,9 +2719,10 @@ function ugon.onPacket(id, bs)
     ugon.last = code
     ugon.armed = false
     lua_thread.create(function()
-        wait(100) ugon.sendCode(code)
-        wait(100) ugon.sendCode(code)
-        wait(150) ugon.sendCode(code)
+        local delay = math.max(0, tonumber(S.ugonDelay[0]) or 100)
+        wait(delay) ugon.sendCode(code)
+        wait(delay) ugon.sendCode(code)
+        wait(delay) ugon.sendCode(code)
         ugon.sent = ugon.sent + 1
     end)
     ugon.chat("{00FF00}[ugon]{FFFFFF} " .. ru("Код: ") .. "{FFFF00}" .. code)
@@ -2734,6 +2738,11 @@ function ugon.render(w)
                 ugon.toggle()
             end
         end },
+    })
+
+    Ui.group(ru("Настройки"), {
+        { kind = "slider", id = "ugon_delay", title = ru("Задержка отправки"), desc = ru("Пауза перед каждым отправлением кода"),
+          ptr = S.ugonDelay, mn = 0, mx = 2000, fmt = "%d " .. ru("мс") },
     })
 
     Ui.group(ru("Статистика"), {
@@ -5225,6 +5234,7 @@ local function resetSettings()
     S.telegramDisconnect[0] = DEFAULTS.TelegramDisconnect
     S.telegramAdmin[0] = DEFAULTS.TelegramAdmin
     S.metFound[0], S.metTime[0], S.metHold[0] = DEFAULTS.MetFound, DEFAULTS.MetSearchTime, DEFAULTS.MetHold
+    S.ugonDelay[0] = DEFAULTS.UgonDelay
     update_accent()
     save_config()
     Notifications.push("info", ru("Настройки"), ru("Настройки сброшены"))
