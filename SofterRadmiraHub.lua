@@ -1,7 +1,7 @@
 script_name("SofterRadmira Hub")
 script_description("SofterRadmira Hub: fishing, trucking, train, hunting, Svalka, and metal detector")
 script_author("SofterRadmira")
-script_version("5.2.6")
+script_version("6.0.0")
 
 local imgui    = require("mimgui")
 local encoding = require("encoding")
@@ -327,7 +327,7 @@ local ImVec2 = imgui.ImVec2
 local ImVec4 = imgui.ImVec4
 local Cond   = imgui.Cond
 
-local VERSION  = "5.2.6"
+local VERSION  = "6.0.0"
 local INI_NAME = "SofterRadmiraFish_red.ini"
 
 --================= =================--
@@ -1868,6 +1868,7 @@ function onReceivePacket(id, bs)
     end
     if shkola then shkola.onPacket(id, bs) end
     if ezsim then ezsim.onPacket(id, bs) end
+    if ugon then ugon.onPacket(id, bs) end
     if metsearch then metsearch.onPacket(id, bs) end
     if truck.enabled then
         if truckPacket(bs) == false then return false end
@@ -1970,6 +1971,21 @@ local function drawNavIcon(dl, kind, cx, cy, col)
         dl:AddLine(ImVec2(cx - 5.5, cy + 9), ImVec2(cx + 5.5, cy + 9), c, 1.5)
         dl:AddLine(ImVec2(cx - 2, cy - 2), ImVec2(cx - 2, cy + 6), c, 1.2)
         dl:AddLine(ImVec2(cx + 2, cy - 2), ImVec2(cx + 2, cy + 6), c, 1.2)
+    elseif kind == 15 then -- машина (каталог авто)
+        dl:AddRect(ImVec2(cx - 10, cy - 1), ImVec2(cx + 10, cy + 5), c, 2, nil, 1.5)
+        dl:AddLine(ImVec2(cx - 6, cy - 1), ImVec2(cx - 3, cy - 7), c, 1.5)
+        dl:AddLine(ImVec2(cx - 3, cy - 7), ImVec2(cx + 4, cy - 7), c, 1.5)
+        dl:AddLine(ImVec2(cx + 4, cy - 7), ImVec2(cx + 7, cy - 1), c, 1.5)
+        dl:AddCircleFilled(ImVec2(cx - 5, cy + 6), 2.2, c, 10)
+        dl:AddCircleFilled(ImVec2(cx + 5, cy + 6), 2.2, c, 10)
+    elseif kind == 16 then -- замок (автоугон)
+        dl:AddRect(ImVec2(cx - 8, cy - 1), ImVec2(cx + 8, cy + 9), c, 2, nil, 1.5)
+        dl:AddLine(ImVec2(cx - 5, cy - 1), ImVec2(cx - 5, cy - 5), c, 1.5)
+        dl:AddLine(ImVec2(cx - 5, cy - 5), ImVec2(cx - 3, cy - 8), c, 1.5)
+        dl:AddLine(ImVec2(cx - 3, cy - 8), ImVec2(cx + 3, cy - 8), c, 1.5)
+        dl:AddLine(ImVec2(cx + 3, cy - 8), ImVec2(cx + 5, cy - 5), c, 1.5)
+        dl:AddLine(ImVec2(cx + 5, cy - 5), ImVec2(cx + 5, cy - 1), c, 1.5)
+        dl:AddCircleFilled(ImVec2(cx, cy + 4), 1.7, c, 8)
     elseif kind == 14 then -- шестерёнка (настройки)
         dl:AddCircle(ImVec2(cx, cy), 6, c, 18, 1.5)
         dl:AddCircleFilled(ImVec2(cx, cy), 2, c, 8)
@@ -2197,10 +2213,12 @@ local SB_X, SB_W = 10, 188
 local CONTENT_X = 214
 local TOP_H = 64
 
-local TAB_HOME, TAB_FISH, TAB_TRUCK, TAB_TRAIN, TAB_OHOTA, TAB_SVALKA, TAB_CASE, TAB_LOOK, TAB_SET = 1, 2, 3, 4, 5, 6, 7, 11, 12
+local TAB_HOME, TAB_FISH, TAB_TRUCK, TAB_TRAIN, TAB_OHOTA, TAB_SVALKA, TAB_CASE, TAB_LOOK, TAB_SET = 1, 2, 3, 4, 5, 6, 7, 13, 14
 TAB_SCHOOL = 8
 TAB_SIM = 9
 TAB_MET = 10
+TAB_CARS = 11
+TAB_UGON = 12
 
 local Tabs = {
     { ru("Главная"), ru("Обзор модулей и управление"), 1 },
@@ -2219,6 +2237,8 @@ table.insert(Tabs, 7, { ru("Кейсы"), ru("Автопокупка кейсо�
 table.insert(Tabs, 8, { ru("Школа Танцев"), ru("Автонажатие клавиш в танцах"), 5 })
 table.insert(Tabs, 9, { ru("SIM-карта"), ru("Перебор номеров телефона"), 5 })
 table.insert(Tabs, 10, { ru("Металлопоиск"), ru("Автопоиск и раскопка кладов"), 4 })
+table.insert(Tabs, 11, { ru("Каталог авто"), ru("Иконки, ID и WH машин в мире"), 15 })
+table.insert(Tabs, 12, { ru("Автоугон"), ru("Автоввод кода взлома авто"), 16 })
 Tabs[TAB_TRAIN][3] = 11
 Tabs[TAB_OHOTA][3] = 10
 Tabs[TAB_SVALKA][3] = 12
@@ -2635,6 +2655,91 @@ function ezsim.render(w)
         { title = ru("Отправлено номеров"), desc = tostring(ezsim.sent) .. " (" .. ru("в списке ") .. #ezsim.numbers .. ")" },
         { title = ru("Последний номер"), desc = ezsim.last ~= "" and ezsim.last or "-" },
         { title = ru("Как пользоваться"), desc = ru("Откройте окно ввода номера и введите /ezsim") },
+    })
+end
+
+--================= Автоугон (код Hacking) =================--
+-- Глобальная таблица (как ezsim): в основном чанке почти исчерпан лимит локальных переменных.
+ugon = { armed = false, last = "", sent = 0 }
+
+function ugon.chat(str)
+    sampAddChatMessage(str, -1)
+end
+
+function ugon.sendCode(code)
+    local bs = raknetNewBitStream()
+    local head = {
+        215, 2, 0, 0, 0, 0, 0, 23, 0, 0, 0,
+        72, 97, 99, 107, 71, 97, 109, 101, 95, 79, 110,
+        80, 108, 97, 121, 101, 114, 67, 104, 97, 110, 103, 101,
+        2, 0, 0, 0,
+        115, 32, 0, 0, 0
+    }
+    for i = 1, #head do raknetBitStreamWriteInt8(bs, head[i]) end
+    local str = tostring(code)
+    if #str < 32 then str = str .. string.rep(" ", 32 - #str) elseif #str > 32 then str = str:sub(1, 32) end
+    for i = 1, 32 do raknetBitStreamWriteInt8(bs, string.byte(str, i)) end
+    raknetSendBitStream(bs)
+    raknetDeleteBitStream(bs)
+end
+
+function ugon.readText(bs)
+    local out = ""
+    for _ = 1, raknetBitStreamGetNumberOfBytesUsed(bs) do
+        local b = raknetBitStreamReadInt8(bs)
+        if b >= 32 and b <= 255 and b ~= 37 then out = out .. string.char(b) end
+    end
+    raknetBitStreamResetReadPointer(bs)
+    return out
+end
+
+function ugon.arm()
+    ugon.armed = true
+    ugon.chat("{00FF00}[ugon]{FFFFFF} " .. ru("Ожидание пакета Hacking..."))
+end
+
+function ugon.disarm() ugon.armed = false end
+
+function ugon.toggle()
+    if ugon.armed then ugon.disarm() else ugon.arm() end
+end
+
+function ugon.onPacket(id, bs)
+    if not ugon.armed then return end
+    local txt = ugon.readText(bs)
+    if not txt:find("Hacking") then return end
+    local code = txt:match('Hacking[^"]*"([^"]+)"')
+    if not code then
+        ugon.chat("{FF0000}[ugon]{FFFFFF} " .. ru("Не удалось получить код"))
+        return
+    end
+    ugon.last = code
+    ugon.armed = false
+    lua_thread.create(function()
+        wait(100) ugon.sendCode(code)
+        wait(100) ugon.sendCode(code)
+        wait(150) ugon.sendCode(code)
+        ugon.sent = ugon.sent + 1
+    end)
+    ugon.chat("{00FF00}[ugon]{FFFFFF} " .. ru("Код: ") .. "{FFFF00}" .. code)
+end
+
+function ugon.render(w)
+    Ui.group(nil, {
+        { kind = "custom", h = 70, title = ru("Автоугон"),
+          desc = ugon.armed and ru("Ожидание пакета Hacking...") or ru("Выключен"), draw = function(x, y, wd, h)
+            imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 140, y + (h - 34) * 0.5))
+            if Ui.button("ugon_toggle", ugon.armed and ru("Отменить") or ru("Ожидать код"), 140, 34,
+                ugon.armed and "danger" or "accent") then
+                ugon.toggle()
+            end
+        end },
+    })
+
+    Ui.group(ru("Статистика"), {
+        { title = ru("Последний код"), desc = ugon.last ~= "" and ugon.last or "-" },
+        { title = ru("Отправок кода"), desc = tostring(ugon.sent) },
+        { title = ru("Как пользоваться"), desc = ru("Включите ожидание (или /ugon), затем начните взлом авто") },
     })
 end
 
@@ -3106,8 +3211,1965 @@ local posItems = imgui.new["const char*"][#posNames](posNames)
 
 local function menuKeyCode() return keyCodes[S.menuKey[0] + 1] or 0x2D end
 
+--================= Каталог авто (Radmir Cars + WH) =================--
+-- Модуль radmir_cars, встроенный в хаб (вкладка "Каталог авто", команда /cars, F2, /whcar).
+-- Внутри модуля все строки в UTF-8 (так их ожидает mimgui); в чат и команды они
+-- конвертируются в CP1251 через u8:decode. Для хаба строки отдаются через ru().
+-- Модуль - глобальная таблица RadmirCars (не local: в хабе почти исчерпан лимит
+-- локальных переменных и upvalue для одной функции).
+RadmirCars = (function()
+    local M = {}
+
+    -- Обход папок через WinAPI (библиотека lfs в клиенте отсутствует)
+    pcall(ffi.cdef, [[
+typedef struct { uint32_t lo; uint32_t hi; } RC_FILETIME;
+typedef struct {
+    uint32_t dwFileAttributes;
+    RC_FILETIME ftCreationTime;
+    RC_FILETIME ftLastAccessTime;
+    RC_FILETIME ftLastWriteTime;
+    uint32_t nFileSizeHigh;
+    uint32_t nFileSizeLow;
+    uint32_t dwReserved0;
+    uint32_t dwReserved1;
+    char cFileName[260];
+    char cAlternateFileName[14];
+} RC_FIND_DATA;
+void* FindFirstFileA(const char* lpFileName, RC_FIND_DATA* lpFindFileData);
+int FindNextFileA(void* hFindFile, RC_FIND_DATA* lpFindFileData);
+int FindClose(void* hFindFile);
+]])
+
+    -- ------------------------------------------------------------------
+    -- Настройки
+    -- ------------------------------------------------------------------
+    local COLS                = 4
+    local OPEN_KEY            = 0x71   -- F2
+    local TEX_CACHE_MAX       = 96
+    local MAX_LOADS_PER_FRAME = 2
+    local IDE_DIRS            = { 'data', 'CustomSAA2', 'multiplayer_c' }
+    local IMG_EXT             = { png = true, jpg = true, jpeg = true, bmp = true, dds = true, tga = true }
+    local CACHE_VERSION       = 3
+    local RUNTIME_MAX_ID      = 19999
+    local VEH_CHECKS = { 'isThisModelACar', 'isThisModelABike', 'isThisModelAHeli',
+                         'isThisModelAPlane', 'isThisModelABoat', 'isThisModelAQuadbike' }
+    local NAME_H, BADGE_H, FOOT_H = 16, 22, 96
+
+    -- ------------------------------------------------------------------
+    -- UI-помощники (только отрисовка: анимации, чипы, подсказки, спиннер)
+    -- ------------------------------------------------------------------
+    local ux = {
+        vals = {}, dt = 0.016, last = nil,
+        fade = 1, fadeT = 0, lastRender = 0,
+        hid = nil, hsince = 0,
+        flashId = nil, flashT = 0,
+        toastUntil = 0, toastT = 0,
+    }
+
+    -- Русский ввод: GTA передаёт буквы кодами CP1251, а ImGui ждёт Unicode.
+    -- Фильтр переводит каждый такой символ до того, как он попадёт в строку поиска.
+    ux.ruFilter = ffi.cast('int (*)(ImGuiInputTextCallbackData*)', function(data)
+        local c = data.EventChar
+        if c >= 0xC0 and c <= 0xFF then
+            data.EventChar = c + 0x350      -- А..я
+        elseif c == 0xA8 then
+            data.EventChar = 0x401          -- Ё
+        elseif c == 0xB8 then
+            data.EventChar = 0x451          -- ё
+        end
+        return 0
+    end)
+
+    function ux.searchInput(buf)
+        return imgui.InputTextWithHint('##rc_search', 'Поиск по ID или названию...', buf, ffi.sizeof(buf),
+            imgui.InputTextFlags.CallbackCharFilter, ux.ruFilter)
+    end
+    -- LuaJIT: вызов с обратным вызовом из C нельзя JIT-компилировать
+    jit.off(ux.searchInput)
+    pcall(jit.off, imgui.InputTextWithHint)
+
+    -- вызывается один раз за кадр в начале M.render
+    function ux.tick()
+        local t = os.clock()
+        ux.dt = math.min(0.05, t - (ux.last or t))
+        ux.last = t
+        if t - ux.lastRender > 0.4 then ux.fadeT = t end -- вкладку открыли заново
+        ux.lastRender = t
+        local f = math.max(0, math.min(1, (t - ux.fadeT) / 0.22))
+        ux.fade = 1 - (1 - f) * (1 - f) -- ease-out
+    end
+
+    -- плавное значение 0..1 к цели target (для hover/переключателей)
+    function ux.anim(key, target, speed)
+        local v = ux.vals[key] or 0
+        v = v + (target - v) * math.min(1, ux.dt * (speed or 14))
+        if math.abs(target - v) < 0.003 then v = target end
+        if v == 0 then ux.vals[key] = nil else ux.vals[key] = v end
+        return v
+    end
+
+    function ux.mix(a, b, t)
+        return { a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t }
+    end
+
+    -- подсказка появляется после небольшой задержки наведения
+    function ux.tipReady(id, hovered)
+        if not hovered then
+            if ux.hid == id then ux.hid = nil end
+            return false
+        end
+        if ux.hid ~= id then ux.hid = id; ux.hsince = os.clock() end
+        return os.clock() - ux.hsince > 0.4
+    end
+
+    function ux.tip(title, sub, hint)
+        local tu = imgui.TextUnformatted or imgui.Text
+        imgui.BeginTooltip()
+        tu(title)
+        if sub and sub ~= '' then
+            imgui.PushStyleColor(imgui.Col.Text, ImVec4(P.muted[1], P.muted[2], P.muted[3], 1))
+            tu(sub)
+            imgui.PopStyleColor()
+        end
+        if hint and hint ~= '' then
+            imgui.PushStyleColor(imgui.Col.Text, ImVec4(P.muted[1] * 0.8, P.muted[2] * 0.8, P.muted[3] * 0.8, 1))
+            tu(hint)
+            imgui.PopStyleColor()
+        end
+        imgui.EndTooltip()
+    end
+
+    function ux.spinner(dl, cx, cy, r, col, a)
+        local head = math.floor(os.clock() * 10) % 8
+        for i = 0, 7 do
+            local age = (head - i) % 8
+            local ang = i * math.pi / 4
+            dl:AddCircleFilled(ImVec2(cx + math.cos(ang) * r, cy + math.sin(ang) * r), 1.7,
+                u32(col, (a or 1) * (1 - age / 9)), 8)
+        end
+    end
+
+    -- чип-переключатель; возвращает (кликнули?, ширина)
+    function ux.chip(id, label, on, col, x, y, h, tip)
+        local dl = imgui.GetWindowDrawList()
+        local w = math.floor(textWidth(label, Fonts.smallBold) + 38)
+        imgui.SetCursorScreenPos(ImVec2(x, y))
+        imgui.InvisibleButton('##rcchip_' .. id, ImVec2(w, h))
+        local hov = imgui.IsItemHovered()
+        local clicked = imgui.IsItemClicked()
+        local k  = ux.anim('chip_' .. id, on and 1 or 0, 16)
+        local hk = ux.anim('chiph_' .. id, hov and 1 or 0, 18)
+
+        local a, b = ImVec2(x, y), ImVec2(x + w, y + h)
+        dl:AddRectFilled(a, b, u32(ux.mix(P.cardHi, col, 0.30 * k), 0.60 + 0.25 * hk + 0.15 * k), h * 0.5)
+        dl:AddRect(a, b, u32(ux.mix(P.border, col, k), 0.55 + 0.25 * hk + 0.20 * k), h * 0.5, nil, 1)
+
+        -- индикатор слева: кольцо (выкл) -> заполненная точка (вкл)
+        local cx, cy = x + 17, y + h * 0.5
+        dl:AddCircle(ImVec2(cx, cy), 5.5, u32(P.dim, 0.9 * (1 - k)), 14, 1.4)
+        dl:AddCircleFilled(ImVec2(cx, cy), 2 + 3.5 * k, u32(col, k), 14)
+
+        text(dl, x + 29, y + (h - 14) * 0.5, u32(ux.mix(P.muted, P.text, k)), label, Fonts.smallBold)
+
+        if tip and ux.tipReady('chip_' .. id, hov) then ux.tip(tip) end
+        return clicked, w
+    end
+
+
+    -- ------------------------------------------------------------------
+    -- Утилиты
+    -- ------------------------------------------------------------------
+    local function trim(s) return (s:gsub('^%s+', ''):gsub('%s+$', '')) end
+
+    local function readFile(path)
+        local f = io.open(path, 'rb')
+        if not f then return nil end
+        local data = f:read('*a')
+        f:close()
+        return data
+    end
+
+    local function writeFile(path, data)
+        local f = io.open(path, 'wb')
+        if not f then return false end
+        f:write(data)
+        f:close()
+        return true
+    end
+
+    local function isValidUtf8(s)
+        local i, n = 1, #s
+        while i <= n do
+            local c = s:byte(i)
+            local len = (c < 0x80 and 1) or (c >= 0xC2 and c < 0xE0 and 2)
+                     or (c >= 0xE0 and c < 0xF0 and 3) or (c >= 0xF0 and c < 0xF5 and 4) or 0
+            if len == 0 or i + len - 1 > n then return false end
+            for j = 1, len - 1 do
+                local b = s:byte(i + j)
+                if b < 0x80 or b > 0xBF then return false end
+            end
+            i = i + len
+        end
+        return true
+    end
+
+    -- Нижний регистр для ASCII + кириллицы в UTF-8 (string.lower зависит от локали)
+    local function lowerUtf8(s)
+        s = s:gsub('[A-Z]', function(c) return string.char(c:byte() + 32) end)
+        s = s:gsub('\208([\144-\159])', function(c) return '\208' .. string.char(c:byte() + 32) end)
+        s = s:gsub('\208([\160-\175])', function(c) return '\209' .. string.char(c:byte() - 32) end)
+        s = s:gsub('\208\129', '\209\145')
+        return s
+    end
+
+    local function isNull(p) return p == nil or p == ffi.NULL end
+
+    local function scriptDir()
+        return (thisScript().path:match('^(.*)[\\/][^\\/]*$')) or getWorkingDirectory()
+    end
+
+    local function configDir()
+        local dir = getWorkingDirectory() .. '\\config'
+        if not doesDirectoryExist(dir) then createDirectory(dir) end
+        return dir
+    end
+
+    local function pngSize(path)
+        local f = io.open(path, 'rb')
+        if not f then return nil end
+        local h = f:read(24)
+        f:close()
+        if not h or #h < 24 or h:sub(2, 4) ~= 'PNG' then return nil end
+        local function be(s)
+            local a, b, c, d = s:byte(1, 4)
+            return ((a * 256 + b) * 256 + c) * 256 + d
+        end
+        return be(h:sub(17, 20)), be(h:sub(21, 24))
+    end
+
+    -- ------------------------------------------------------------------
+    -- Состояние
+    -- ------------------------------------------------------------------
+    local state = {
+        cars        = {},     -- {id, sys, name, lname, idstr}
+        filtered    = {},
+        images      = {},     -- [id] = {path, score}
+        imgCount    = 0,
+        webpSkipped = 0,
+        busy        = false,
+        status      = '',
+        dbVer       = 0,
+        filterVer   = -1,
+        lastQuery   = nil,
+        resetScroll = false,
+        frame       = 0,
+        toast       = '',
+        toastUntil  = 0,
+        wh          = {},     -- [modelId] = true: машины, подсвечиваемые в мире (WH)
+        byId        = {},     -- [modelId] = car
+    }
+
+    local searchBuf = imgui.new.char[128]()
+    local cfg = {
+        copy     = imgui.new.bool(true),
+        chat     = imgui.new.bool(true),
+        spawn    = imgui.new.bool(false),
+        spawnCmd = imgui.new.char[64](),
+        whOn     = imgui.new.bool(true),
+        whColor  = imgui.new.float[4](1, 1, 1, 1),
+    }
+
+    local texCache, texFailed, texCount = {}, {}, 0
+    local loadsThisFrame = 0
+    local outbox = {}
+    local whLabels = {}      -- кэш названий (CP1251) для render-шрифта
+    local saveAt = nil
+    local inited, autoScanned = false, false
+    local whFont = renderCreateFont('arial', 10, 0x4)
+
+    -- ------------------------------------------------------------------
+    -- Настройки на диске
+    -- ------------------------------------------------------------------
+    local function settingsPath() return configDir() .. '\\radmir_cars_settings.json' end
+
+    local function loadSettings()
+        local raw = readFile(settingsPath())
+        if not raw then return end
+        local ok, t = pcall(decodeJson, raw)
+        if not ok or type(t) ~= 'table' then return end
+        cfg.copy[0]  = t.copy  ~= false
+        cfg.chat[0]  = t.chat  ~= false
+        cfg.spawn[0] = t.spawn == true
+        if type(t.cmd) == 'string' then ffi.copy(cfg.spawnCmd, t.cmd:sub(1, 63)) end
+        cfg.whOn[0] = t.whOn ~= false
+        if type(t.whColor) == 'table' then
+            for i = 1, 4 do
+                local v = tonumber(t.whColor[i])
+                if v then cfg.whColor[i - 1] = math.max(0, math.min(1, v)) end
+            end
+        end
+        if type(t.wh) == 'table' then
+            state.wh = {}
+            for _, id in ipairs(t.wh) do
+                id = tonumber(id)
+                if id then state.wh[id] = true end
+            end
+        end
+    end
+
+    local function saveSettings()
+        pcall(function()
+            local ids = {}
+            for id in pairs(state.wh) do ids[#ids + 1] = id end
+            table.sort(ids)
+            writeFile(settingsPath(), encodeJson({
+                copy = cfg.copy[0], chat = cfg.chat[0], spawn = cfg.spawn[0],
+                cmd = ffi.string(cfg.spawnCmd),
+                whOn = cfg.whOn[0],
+                whColor = { cfg.whColor[0], cfg.whColor[1], cfg.whColor[2], cfg.whColor[3] },
+                wh = ids,
+            }))
+        end)
+    end
+
+    -- отложенное сохранение (не писать файл на каждый кадр при перетаскивании цвета)
+    local function markSave() saveAt = os.clock() + 1 end
+
+    -- ------------------------------------------------------------------
+    -- Обход файловой системы (вызывать только из lua_thread: внутри wait)
+    -- ------------------------------------------------------------------
+    local walkCounter = 0
+    local function walk(dir, cb, depth)
+        depth = depth or 0
+        if depth > 8 then return end
+        local fd = ffi.new('RC_FIND_DATA')
+        local h = ffi.C.FindFirstFileA(dir .. '\\*', fd)
+        if tonumber(ffi.cast('intptr_t', h)) == -1 then return end
+        repeat
+            local name = ffi.string(fd.cFileName)
+            if name ~= '.' and name ~= '..' then
+                local full = dir .. '\\' .. name
+                if bit.band(fd.dwFileAttributes, 0x10) ~= 0 then
+                    walk(full, cb, depth + 1)
+                else
+                    cb(full, name, {
+                        size = fd.nFileSizeLow,
+                        modification = fd.ftLastWriteTime.lo .. ':' .. fd.ftLastWriteTime.hi,
+                    })
+                end
+                walkCounter = walkCounter + 1
+                if walkCounter % 300 == 0 then wait(0) end
+            end
+        until ffi.C.FindNextFileA(h, fd) == 0
+        ffi.C.FindClose(h)
+    end
+
+    -- ------------------------------------------------------------------
+    -- Парсинг IDE / DAT
+    -- ------------------------------------------------------------------
+    local function parseIde(text, out)
+        local inCars, added = false, 0
+        for line in text:gmatch('[^\r\n]+') do
+            line = trim((line:gsub('#.*$', '')))
+            if line ~= '' then
+                local low = line:lower()
+                if low == 'cars' then
+                    inCars = true
+                elseif low == 'end' then
+                    inCars = false
+                elseif inCars then
+                    local id, dff = line:match('^(%d+)%s*,%s*([^,%s]+)')
+                    if id then out[tonumber(id)] = dff; added = added + 1 end
+                end
+            end
+        end
+        return added
+    end
+
+    local function collectSources()
+        local files, gd = {}, getGameDirectory()
+        for _, rel in ipairs(IDE_DIRS) do
+            walk(gd .. '\\' .. rel, function(full, name, attr)
+                local ext = name:match('%.([^.]+)$')
+                ext = ext and ext:lower()
+                if ext == 'ide' or (ext == 'dat' and attr.size < 2 * 1024 * 1024) then
+                    files[#files + 1] = { path = full, size = attr.size, mtime = attr.modification, ext = ext }
+                end
+            end)
+        end
+        if #files == 0 then
+            -- в штатных папках пусто: ищем .ide по всей папке игры (кроме cef)
+            print('[radmir_cars] в ' .. table.concat(IDE_DIRS, ', ') .. ' файлов IDE нет, сканирую всю папку игры')
+            walk(gd, function(full, name, attr)
+                local ext = name:match('%.([^.]+)$')
+                ext = ext and ext:lower()
+                if ext == 'ide' and not full:lower():find('\\cef\\', 1, true) then
+                    files[#files + 1] = { path = full, size = attr.size, mtime = attr.modification, ext = ext }
+                end
+            end)
+        end
+        return files
+    end
+
+    local function buildSignature(files)
+        local parts = { 'v' .. CACHE_VERSION }
+        for _, f in ipairs(files) do
+            parts[#parts + 1] = string.format('%s|%d|%s', f.path:lower(), f.size, tostring(f.mtime or 0))
+        end
+        return table.concat(parts, ';')
+    end
+
+    local function parseAllSources(files)
+        local out, visited, gd = {}, {}, getGameDirectory()
+
+        local function parseIdeFile(path)
+            local key = (path:lower():gsub('/', '\\'))
+            if visited[key] then return end
+            visited[key] = true
+            local text = readFile(path)
+            if text then
+                local n = parseIde(text, out)
+                local low = path:lower()
+                if n > 0 or low:find('vehic', 1, true) or low:find('car', 1, true) then
+                    print(string.format('[radmir_cars] IDE: %s | %d байт | машин: %d', path, #text, n))
+                end
+            end
+        end
+
+        for _, f in ipairs(files) do
+            if f.ext == 'ide' then
+                parseIdeFile(f.path)
+            else -- .dat: ищем строки "IDE path"
+                local text = readFile(f.path)
+                if text then
+                    for line in text:gmatch('[^\r\n]+') do
+                        local p = line:match('^%s*[Ii][Dd][Ee]%s+(.-)%s*$')
+                        if p and p ~= '' then
+                            p = p:gsub('/', '\\')
+                            if not p:find(':', 1, true) then p = gd .. '\\' .. p end
+                            parseIdeFile(p)
+                        end
+                    end
+                end
+            end
+            wait(0)
+        end
+        return out
+    end
+
+    local function cachePath() return configDir() .. '\\radmir_cars_cache.json' end
+
+    local function loadCache(sig)
+        local raw = readFile(cachePath())
+        if not raw then return nil end
+        local ok, t = pcall(decodeJson, raw)
+        if not ok or type(t) ~= 'table' or t.sig ~= sig or type(t.cars) ~= 'table' then return nil end
+        local out, gx = {}, {}
+        for _, e in ipairs(t.cars) do
+            if type(e) == 'table' and e[1] and e[2] then
+                out[tonumber(e[1])] = tostring(e[2])
+                if type(e[3]) == 'string' then gx[tonumber(e[1])] = e[3] end
+            end
+        end
+        if not next(out) then return nil end
+        return out, gx
+    end
+
+    local function saveCache(sig, base, gxt)
+        local arr = {}
+        for id, sys in pairs(base) do arr[#arr + 1] = { id, sys, gxt and gxt[id] or '' } end
+        table.sort(arr, function(a, b) return a[1] < b[1] end)
+        pcall(function() writeFile(cachePath(), encodeJson({ sig = sig, cars = arr })) end)
+    end
+
+    -- ------------------------------------------------------------------
+    -- Названия
+    -- ------------------------------------------------------------------
+    -- Встроенный список названий (формат: "ID Название"). Внешние cars_names.json / cars_names.txt
+    -- рядом со скриптом, если есть, имеют приоритет и могут дополнять/переопределять этот список.
+    local EMBEDDED_NAMES = [==[
+400 Porsche Cayenne
+401 ИЖ 2712
+402 E63s AMG W212
+403 XF 105
+404 Volvo 940
+405 Audi RS-6 Avant
+406 ЗИЛ 130 (Самосвал)
+407 КАМАЗ (пожарный)
+408 Зил (Мусоровоз)
+409 Rolls-Royce
+410 C63s AMG W205
+411 Lancer EVO IX
+412 Mercedes W123
+413 Toyota GR GT
+414 Автобус ЛиАЗ-5256
+415 Lamborghini Aventador
+416 Sprinter W907 A (Медицинский)
+417 Ми-8 АМТ
+418 Moonbeam (Автобус)
+419 Opel Astra GTC
+420 Ford Focus 3 (Такси)
+421 Peugeout 406
+422 JEEP GC
+423 Развозчик мороженного
+424 Mahindra retriever
+425 Военный вертолет
+426 Daewoo Matiz Limousine
+427 Газель Автозак
+428 Ford Transit Инкассация
+429 MAYBACH X222
+430 Полицейская лодка
+431 Автобус Setra
+432 Танк
+433 КРАЗ (военный)
+434 Hotknife Хотрод
+435 Прицеп
+436 KIA Rio
+437 Автобус Икаруc
+438 Renault Logan (Такси)
+439 ВАЗ 2101
+440 Yamaha гидроскутер
+441 Гоночная игрушечная машинка RC Bandit
+442 ГАЗ М1
+443 Автовоз Packer
+444 БРДМ Охотник
+445 Skoda Octavia RS
+446 Лодка SQUALO
+447 Водный вертолет Seasparrow
+448 Скутер (Пиццовоз)
+449 Грузовой трамвай
+450 Прицеп
+451 FERRARI 488 GTB
+452 Лодка SPEEDER
+453 Рыбацкая лодка
+454 Яхта TROPIC
+455 Снегоуборщик
+456 ГАЗ NEXT
+457 Ferrari Purosangue Mansory
+458 Audi A4 B5
+459 Mercedes-Benz Vito
+460 Водный самолёт
+461 Honda CB 750
+462 Scooter
+463 Harley Chopper
+464 Игрушечный самолет
+465 Игрушечный вертолет
+466 BMW G30
+467 ВАЗ 2107
+468 MotoCross
+469 Вертолет Robinson R22
+470 Тигр
+471 Snowmobile
+472 Патрульная лодка
+473 Лодка DINGHY
+474 Volkswagen Passat (ВАИ)
+475 BMW X5
+476 Советский истребитель
+477 Mazda Rx-7
+478 ИЖ 27151
+479 Renault Logan
+480 AUDI R8
+481 Велосипед BMX
+482 Газель
+483 Автобус ПАЗ - 3205
+484 Теплоход
+485 ГАЗ-24 «Волга»
+486 Бульдозер
+487 Вертолет Robinson R44
+488 Вертолет (СМИ)
+489 TLC 200
+490 RANGE ROVER VOGUE
+491 Honda Civic
+492 ВАЗ 2109
+493 Лодка Amber Wave
+494 Ch.SRT Hellcat
+495 Ford Raptor
+496 Opel Ascona
+497 Полицейский вертолет
+498 Автобус ЛАЗ - 695
+499 GAZ 3309
+500 Старая модель УАЗ Hunter
+501 Игрушечный вертолет
+502 Rolls Royce Wraith
+503 NISSAN GT-R 35
+504 Дербикар
+505 Bentley Bentyaga
+506 PORSCHE 911
+507 BMW E34
+508 Ford Raptor (Ranger F150)
+509 Сноуборд
+510 Велосипед BTBike
+511 Длинный самолет
+512 Самолет кукурузник
+513 Самолет трюковый
+514 KAMAZ 53212 K1
+515 Peterbilt 389
+516 Ford Focus 3
+517 РАФ-2203 «Латвия»
+518 GAZ Газель 3302
+519 Частный самолет
+520 Истребитель
+521 ИЖ (Юпитер)
+522 Ducati Desmosed.RR
+523 Полицейский мотоцикл
+524 МАЗ бензовоз
+525 Эвакуатор
+526 Ford Sierra
+527 Volkswagen Golf
+528 УАЗ Patriot
+529 Mercedes-Benz W126
+530 Погрузчик
+531 МТЗ 82.1
+532 Комбайн
+533 Audi TTRS
+534 BMW E30
+535 Subaru Impreza RS SPORT
+536 Volvo 240
+539 Воздушная подушка
+540 Mercedes E55
+541 Ferrari Portofino
+542 ЛуАЗ 969
+543 TESLA MODEL S
+544 ZIL 131 АЦ-40 (Пожарный)
+545 Москвич (АЗЛК - 400)
+546 ИЖ 2125 Комби
+547 Audi 80
+548 Военный грузовой вертолет
+549 ОКА
+550 ВАЗ 2170
+551 BMW E39
+552 Mercedes Benz Unimog (ремонт дорог)
+553 Грузовой самолет
+554 UAZ Patriot
+555 ЗАЗ 968М
+556 Бигфут (раскраска №1) Monster
+557 Бигфут (раскраска №2) Monster
+558 BMW M4
+559 Toyota Supra
+560 Subaru WRX Sti
+561 ВАЗ 2115
+562 Nissan Skyline GT-R 34
+563 Вертолет Ми-8
+564 Игрушечный танк
+565 ВАЗ 2108
+566 Daewoo Lanos
+567 ВАЗ 2106
+568 Bandito Багги
+571 MB Brabus Kart
+572 MB Brabus Iseki 26
+573 MERCEDES G65 6X6
+574 Ferrari F80
+575 ГАЗ-М-20 "Победа"
+576 АЗЛК-408
+577 Пассажирский самолет Aeroflot
+578 Урал NEXT (Военный)
+579 MERCEDES G65
+580 ГАЗ-13 "Чайка"
+581 Suzuki Hayabusa
+582 Mercedes Benz Sprinter СМИ
+583 Мини-машинка «БПАН»
+584 Цистерна
+585 Mercedes S600
+586 Harley Fat Boy
+587 AUDI QUATTRO
+588 Автобус ЛиАЗ
+589 VW Golf GTI 2021
+590 Вагон
+591 Дом на колесах
+592 Большой грузовой самолет
+593 Винтовой самолет Cessna 172
+594 Горшок
+595 Лодка Cartagena Dream
+596 ВАЗ 2107 (МВД)
+597 Renault Logan (МВД)
+598 BMW M5 G30 (МВД)
+599 УАЗ 469 (МВД)
+600 ИЖ 2717
+601 БТР-4
+602 Lexus RC-F
+603 Dodge Charger 1969
+604 Porsche Panamera T.
+605 Lamborghini Huracan
+606 Прицеп (лодка)
+607 Прицеп (багаж)
+608 Посадочный трап
+609 Avia A31
+610 Культиватор
+611 Прицеп (бочка)
+612 BMW M5 E60
+613 NIVA Urban
+614 BMW X6M E71
+699 MINI John Cooper Works GP [R56]
+793 AUDI Q7
+794 BMW M2
+795 Mercedes-Benz 4X4*2
+796 Mercedes-Benz G-CLASS W464
+797 FORD MUSTANG GT 5.0
+798 Mercedes-Benz W221 S63
+799 ГАЗ 31105 "Волга"
+907 BMW X5 F15
+908 BMW X5M E70
+909 Hyundai Santa Fe
+965 Mercedes-Maybach PULLMAN
+999 LAMBORGHINI URUS
+1326 Mercedes-Benz ML63 AMG W164
+15065 Toyota Chaser
+15066 Volkswagen Touareg
+15067 BMW E38 740
+15068 Toyota Mark 2
+15069 Toyota Camry V50
+15070 УАЗ Буханка
+15071 Lexus LX570
+15072 Lexus IS200
+15073 BMW 740 F02
+15074 Lada 2114
+15075 Jeep Grand Cherokee Trackhawk
+15076 Cadillac Escalade
+15077 Honda Accord
+15078 Lada 2110
+15079 Lada 2104
+15080 ВАЗ 2105
+15081 Volkswagen Scirocco
+15082 Mercedes-Benz 560 SEC
+15083 ГАЗ 66 "ШИШИГА"
+15084 Alfa Romeo 155
+15085 BUGATTI CHIRON
+15086 Lexus IS F
+15087 Mazda 3 MPS
+15088 Mazda MX-5
+15089 AUDI RS7
+15091 Mercedes-Benz 300 SL
+15090 Nissan Silvia S15
+15092 VOLVO XC90
+15093 Mercedes-Benz W124 E
+15094 BMW X6M F16
+15095 Mercedes-Benz Actros
+15096 Volvo FH16
+15097 Камаз Volvo
+15098 Kaмаз 54115
+15099 МАЗ
+15100 Scania R700
+15101 ЗИЛ 130 (тягач)
+15102 MAN TGS
+15103 ЗИЛ 131
+15104 Tesla Cybertruck
+15105 BMW M1
+15106 BMW Z4 M40 2019
+15107 BMW M5 F90
+15108 BMW X3M F97
+15109 BMW I8 ROADSTER
+15110 Новогодняя Tesla Cybertruck
+15111 Прицеп Tesla Cybertruck
+15112 Прицеп новогодней Tesla Cybertruck
+15113 CHEVROLET CORVETTE ZR1
+15114 Mercedes-Benz GT63S
+15115 Jeep Grand Cherokee
+15116 MCLAREN P1
+15117 Буханка «Инкассация»
+15118 Toyota Prado 2016
+15119 УАЗ Хантер
+15120 E63s AMG W213
+15121 Lada Vesta
+15122 BMW E34 525i
+15123 Lada Vesta (МВД)
+15124 ГАЗ 3102
+15125 Mitsubishi Lancer EVO X
+15126 TESLA X
+15127 BMW 1000R
+15128 Toyota Camry 40
+15129 KTM
+15130 CrossBike
+15131 Subaru Impreza WRX
+15132 DUCATI Diavel
+15133 ИЖ-5
+15134 Kawasaki Ninja H2R
+15135 Quad квадроцикл
+15136 Suzuki Hayabusa
+15137 FENYR SUPERSPORT
+15138 BMW 1000R
+15139 HARLEY-DAVIDSON RSR-2
+15140 Mercedes C63 Седан
+15141 Mercedes Benz CLS63
+15142 E63 A.W213 FL
+15143 Mercedes AMG C63 S
+15144 AUDI S3
+15145 ВАЗ 21099
+15146 Rolls Royce CULLINAN
+15147 Mercedes-Benz X
+15148 RANGE ROVER VELAR
+15149 AUDI RS6 C5
+15150 LADA 2112 купэ
+15151 LADA 2112
+15152 Volvo V40
+15153 BMW X7
+15154 Прицеп
+15155 Mercedes W124 Coupe AMG
+15156 Bentley Turbo R
+15157 Toyota Camry V70
+15158 BMW M5 F90 R
+15159 Acura NSX
+15160 Mercedes Benz AMG McLaren SLR
+15161 BMW 850
+15162 Toyota Mark 2
+15163 Honda S2000
+15164 BMW M8 F9
+15165 BMW M4 G82
+15166 Mercedes-Benz S63 AMG
+15167 Mercedes-Benz S500
+15168 BMW M3 E36
+15169 Chevrolet Corvette C8
+15170 Ferrari F40
+15171 Honda Civic Type-R
+15172 Lexus LFA
+15173 Porsche 911 992
+15174 Shelby Cobra Шелби Кобра
+15175 BMW M5 F90 CS
+15176 Mercedes-Benz SLS AMG
+15177 HUMMER H1
+15178 Mercedes-Benz SL65 AMG
+15179 Bentley 1928 8 litr
+15180 BMW M3 E46
+15181 BMW M1 E82
+15182 Ferrari LaFerrari
+15183 Volkswagen Golf 5 GTI
+15184 Toyota Hachiroku AE86
+15185 Skoda Octavia VRS
+15186 Skoda Octavia (ДПС)
+15187 Ferrari 599XX
+15188 BMW X6M F96
+15189 Dodge RAM srt
+15190 Mercedes-Benz 280sl
+15191 Nissan 370Z
+15192 Porsche Taycan Turbo S
+15193 Урал 4320 Лесовоз
+15194 GAZon Next А
+15195 УАЗ 469 Разбойник
+15196 Ford Focus 3 (Каршеринг)
+15197 VW Golf 7 2019
+15198 Kia Rio (Каршеринг)
+15199 Mercedes E500 W212
+15200 Panamera 970
+15201 RR L322
+15202 МТЗ 82.1
+15203 Alfa Romeo Gulia Quadrifoglio
+15204 Audi RS7 C8
+15205 Austin Seven 24
+15206 BMW M635CSI E24 1986
+15207 BMW M5 E28
+15208 Gladiator
+15209 BMW M3 E92
+15210 BMW M5 F10
+15211 BMW M6 F13
+15212 BMW Z8 E52
+15213 Chevrolet Camaro 2017
+15214 Chevrolet Suburban
+15215 Citroёn DS 23
+15216 DMC DeLorean
+15217 Dodge Charger SRT HellCat
+15218 Hennessey VelociRaptor 6x6
+15219 Ford Mustang Shelby
+15220 infinity Q50
+15221 Jeep Rubicon
+15222 Koenigsegg Jesko
+15223 Lamborghini Aventador J
+15224 Lamborghini Aventador SVJ
+15225 Lamborghini Countach
+15226 Land Rover Defender
+15227 McLaren Senna
+15228 Mercedes Benz AMG GTR
+15229 Mercedes Benz CLK-GTR
+15230 Porsche 918 Spyder
+15231 Mercedes Benz W221 S320d
+15232 Mercedes Benz Unimog U5023
+15233 Napier Railton
+15234 Gladiator
+15235 Noble M600
+15236 Pagani Huayra
+15237 Porsche 911 Turbo 1975
+15238 Quadra V-Tech
+15239 ШЕРП
+15240 Toyota Land Cruiser 100
+15241 Toyota Camry (МВД-МЧС-СМП)
+15242 ЗИЛ мойщик улиц
+15243 Яхта
+15244 Парусная Яхта
+15245 Мотоблок
+15246 Audi RS4 Avant
+15247 Audi RS5 2018
+15248 Audi Q8
+15249 BMW X7 Facelit
+15250 Bugatti Divo
+15251 Вертолёт СМП
+15252 Ferrari SF90
+15253 Dodge Charger (Форсаж 7)
+15254 Mazda RX-7 (Форсаж 1)
+15255 Mazdaq RX-7 (Форсаж 3)
+15256 MMC Lancer Evo (Форсаж 3)
+15257 Nissan Skyline GTR (Форсаж 2)
+15258 Toyota Supra (Форсаж 1)
+15259 Ford GT
+15260 Ford Transit TK
+15261 Lamborghini Centenario
+15262 Land-Rover Range Rover Series I
+15263 McLaren 765LT
+15264 Mercedes Benz C63 W204 Coupe BE
+15265 Mercedes Benz GL63 X166
+15266 Mercedes Benz Maybach G650 Landaulet
+15267 Volga Gladiator
+15268 Mercedes Benz Sprinter TK
+15269 Mercedes Benz S63 AMG W223
+15270 Mercedes Benz S500 W223
+15271 Nissan 400 Fairlady
+15272 Saab 9-3
+15273 Subaru Impreza WRX
+15274 Toyota 4Runner TRD Pro 2019
+15275 Toyota Tundra
+15276 Volkswagen Touareg NF
+15277 КАМАЗ (Автодом)
+15278 Mercedes Benz Sprinter (Автодом)
+15279 Toyota Tundra (Кемпер)
+15280 Volga Gladiator
+15281 СМЗ Инвалидка
+15282 Rolls-Royce Cullinan Bunker
+15283 Rolls-Royce Phantom Bunker
+15284 Dodge RAM TRX
+15285 Helicopter
+15286 Mercedes Benz GLS 63 AMG
+15287 Rolls-Royce Phantom
+15288 Audi Etron GT
+15289 BMW X5M
+15290 Tayota LC 300
+15291 Helicopter
+15292 Regina
+15293 Ford Mustang Shelby
+15294 Mercedes Benz Brabus P900 R.Halloween
+15295 HotRod
+15296 Daewoo Matiz
+15297 Mercedes Benz Brabus P900 R
+15298 Porshe 959
+15299 Ferrari Monza
+15600 Zaz Tavria
+15601 Ferrari 512 TR
+15602 Mercedes Benz CLS 53
+15603 Lada Granta
+15604 Волга КГБ
+15605 Hummer H2
+15606 Mercedes Benz GLS 63 AMG (МВД)
+15607 Lada Granta (МВД)
+15608 BMW X5M (МВД)
+15609 Porshe 911 992 (МВД
+15610 BMW 1000R (МВД)
+15611 Bugatti Veyron
+15612 Газель 52 (Тайга)
+15613 Koenigsegg Gemera
+15614 Lamborghini Countach
+15615 Snow
+15616 Bentley UltraTank
+15617 ВАЗ 2101 Pickup
+15618 International ProStar LT
+15619 Kia K5
+15620 Kia K5 (МВД)
+15621 Газель 2401
+15622 BMW M3 F80 CS
+15623 Bentley Continental
+15624 Ferrari Enzo
+15625 Газель Next
+15626 Lamborghini Sian
+15627 Mercedes EQG
+15628 Porsche Cayenne Turbo GT
+15629 УАЗ Пикап
+15630 Mercedes V Class
+15631 УАЗ 452 Koncept
+15632 Tayota LC300 Safari
+15633 BMW M4 CSL
+15634 Mercedes-Benz Puch
+15635 УАЗ-452 Пикап
+15636 BMW M3 G80 CS
+15637 Audi RS6 C8 Avant
+15638 ZAZ Project 965
+15639 ZAZ-4
+15640 Bentley Flying Spur
+15641 Citroën Ami
+15642 Lamborghini Urus Mansory Travis edition
+15643 Mercedes-AMG Project One
+15644 Скейтборд
+15645 Mercedes-Benz CLS 63 W219
+15646 Яхта Lamborghini Tecnomar
+15647 GMC Hummer EV
+15648 Lada 2103
+15649 Chevrolet Fleetwood Bounder Breaking Bad edition (Автодом)
+15650 Lamborghini Diablo
+15651 BMW 3
+15652 BMW 760i G70
+15653 BMW M3 Touring
+15654 Lada 2113
+15655 Audi A4 B6 Avant
+15656 Toyota Supra A90 H
+15657 Мотоцикл "Призрачный гонщик"
+15658 Rolls-Royce Phantom 6x6 Halloween
+15659 BMW G90 Mansory
+15660 Lamborghini Sterrato
+15661 Buggatti Mistral
+15662 Mercedes E63s AMG
+15663 Lada 2102
+15664 Mercedes S320 CDI
+15665 Tesla Semi
+15666 BMW XM
+15667 BMW XM OffRoad
+15668 BMW M4 G82 Camper
+15669 M8 GC
+15670 К3 Мусоровоз
+15671 Viper ACR
+15672 Camaro Yenko
+15673 Ferrari 812 Superfast
+15674 911 GT3
+15675 Sotiladi ZEERK 001
+15676 M2 G87
+15677 Corvette C6
+15678 GLS Maybach
+15679 Maybach Vision 6
+15680 Зил 131
+15681 Зил 131 600
+15682 911 Mansory
+15683 Гидроцикл
+15684 Mercedes-Benz SL 63
+15685 Mercedes-Benz SL 63 Mansory
+15686 Rolls Royce Spectre
+15687 Lada Niva (ФСИН)
+15688 Porsche Gemballa Marsien
+15689 Lamborghini Revuelto
+15690 Rolls-Royce Cullinan II
+15691 Gaz 21 Volga Coupe V12
+15692 Gaz Schoolbus Spooky
+15693 Toyota LC 200 II
+15694 GAZ 21 Волга
+15695 Lixiang Li9
+15696 BMW M5 G90
+15697 BMW G99
+15698 Volkswagen Passat B3
+15699 IG Педальный
+17400 Dodge Reaper
+17401 Koenigsegg Agera RS
+17402 BIKE Hearse
+17403 Moskvich 2141
+17404 Audi R8 Titan
+17405 GAZ 24-95 Кочевник
+17406 Mercedes 190E W201 EVO II
+17407 Ferrari Purosangue
+17408 Aston Martin Victor
+17409 Lamborghini Aventador Pickup
+17410 КАМАZ Тайфун
+17411 ZAZ 965
+17412 Nissan 180SX
+17413 Ford GT40
+17414 Dodge Challenger R/T
+17415 Audi S8 D4
+17416 Mercedes GLE63s W166
+17417 Mercedes GLE63s C292
+17418 Mercedes GLE63s W167
+17419 Porsche 911/993 GT2
+17420 KAMAZ Hooligan
+17421 LADA 2106 Hooligan
+17422 Mercedes Benz Sprinter W901 Автобус
+17423 Паз Вектор Next
+17424 BMW M6 E64 Cabrio
+17425 GAZ Volgatti
+17426 Porsche 911/993 RWB
+17427 Lamborghini Urus FL
+17428 Mercedes Benz Sprinter W901 Cargo
+17429 Mercedes Benz Sprinter W907 Cargo
+17430 Chevrolet Impala
+17431 Mercedes-Benz GT63S AMG
+17432 Ferrari SF90 XX
+17433 BMW M4 GT3
+17434 Lamborghini Murcielago
+17435 Range Rover Autobiography L460
+17436 Range Rover Autobiography L460 Бункер
+17437 Viper ZB2
+17438 Impala
+17439 Continental GT III
+17440 Bell 430
+17441 Mitsubishi Lancer EVO IX W
+17442 Ferrari 12 Cilindri
+17443 Mercedes Brabus ROCKET G
+17444 Ford GT MK II
+17445 Mercedes G-EVO
+17446 Cadilac Escalade V T1XX
+17447 BMW M3 E46 Drift
+17448 Скейт
+17449 Lamborghini Fenomeno
+17450 Volkswagen Multivan
+17451 Volkswagen Multivan Bunker
+17452 Ford Mustang GT 2024
+17453 Bugatti Tourbillon
+17454 Toyota Yaris GR
+17455 Toyota Yaris GR Varis
+17456 Xiaomi Su 7
+17457 Xiaomi Su 7 Ultra
+17458 Zeekr 009
+17459 Zeekr 009 Mansory
+17460 Audi RS6 C8 Avant GT
+17461 Porsche 911 993 Kart
+17462 Ваз 21099
+17463 BMW X5 E53
+17464 Mazda RX-8
+17465 BMW 330i F30
+]==]
+
+    local function loadNamesJson()
+        local out = {}
+        local raw = readFile(scriptDir() .. '\\cars_names.json')
+        if not raw then return out end
+        raw = raw:gsub('^\239\187\191', '')
+        if not isValidUtf8(raw) then raw = u8:encode(raw) end -- файл в CP1251 -> UTF-8
+        local ok, t = pcall(decodeJson, raw)
+        if ok and type(t) == 'table' then
+            for k, v in pairs(t) do
+                local id = tonumber(k)
+                if id and type(v) == 'string' then out[id] = v end
+            end
+        end
+        return out
+    end
+
+    -- cars_names.json ({"15065": "BMW M5 F90"}) и/или cars_names.txt (строки вида "15065 BMW M5 F90")
+    local function loadNames()
+        local out = loadNamesJson()
+        local raw = readFile(scriptDir() .. '\\cars_names.txt')
+        if raw then
+            raw = raw:gsub('^\239\187\191', '')
+            if not isValidUtf8(raw) then raw = u8:encode(raw) end
+            for line in raw:gmatch('[^\r\n]+') do
+                local id, nm = line:match('^%s*(%d+)%s+(.-)%s*$')
+                if id and nm ~= '' then
+                    local n = tonumber(id)
+                    if not out[n] then out[n] = nm end
+                end
+            end
+        end
+        -- встроенный список: заполняет всё, чего нет во внешних файлах
+        for line in EMBEDDED_NAMES:gmatch('[^\r\n]+') do
+            local id, nm = line:match('^%s*(%d+)%s+(.-)%s*$')
+            if id and nm ~= '' then
+                local n = tonumber(id)
+                if not out[n] then out[n] = nm end
+            end
+        end
+        return out
+    end
+
+    local function buildCarList(base, names)
+        local list = {}
+        for id, sys in pairs(base) do
+            local name = names[id] or sys
+            list[#list + 1] = {
+                id = id, sys = sys, name = name,
+                lname = lowerUtf8(name .. ' ' .. sys),
+                idstr = tostring(id),
+            }
+        end
+        table.sort(list, function(a, b) return a.id < b.id end)
+        return list
+    end
+
+    -- ------------------------------------------------------------------
+    -- Индекс иконок
+    -- ------------------------------------------------------------------
+    local function buildImageIndex()
+        local idx, webp = {}, 0
+        local extCount, samples = {}, {}
+        local gd, wd = getGameDirectory(), getWorkingDirectory()
+        local roots = {
+            { path = wd .. '\\resource\\car_icons', base = 3 },
+            { path = gd .. '\\resource\\car_icons', base = 3 },
+            { path = gd .. '\\cef',                 base = 0 },
+        }
+        for _, root in ipairs(roots) do
+            walk(root.path, function(full, name)
+                local base, ext = name:match('^(.+)%.([^.]+)$')
+                if not base then return end
+                ext = ext:lower()
+                if IMG_EXT[ext] or ext == 'webp' then
+                    extCount[ext] = (extCount[ext] or 0) + 1
+                    if #samples < 12 and (ext == 'png' or ext == 'webp') then
+                        samples[#samples + 1] = full:sub(#gd + 2)
+                    end
+                end
+                if not IMG_EXT[ext] and ext ~= 'webp' then return end
+                local idstr = base:match('^(%d+)$') or base:match('^[Cc][Aa][Rr][_%-]?(%d+)$')
+                if not idstr then return end
+                if ext == 'webp' then webp = webp + 1; return end -- D3DX не умеет WebP
+                local id = tonumber(idstr)
+                local rel = full:lower():sub(#root.path + 1)
+                local score = root.base
+                if rel:find('car', 1, true) or rel:find('veh', 1, true) or rel:find('transport', 1, true) then
+                    score = score + 1
+                end
+                if not idx[id] or score > idx[id].score then idx[id] = { path = full, score = score } end
+            end)
+        end
+        local parts = {}
+        for e, c in pairs(extCount) do parts[#parts + 1] = e .. '=' .. c end
+        print('[radmir_cars] картинки в cef/car_icons по расширениям: ' .. (next(parts) and table.concat(parts, ', ') or 'нет'))
+        print('[radmir_cars] примеры путей: ' .. table.concat(samples, ' ; '))
+        return idx, webp
+    end
+
+    -- ------------------------------------------------------------------
+    -- Текстуры: ленивая загрузка + LRU
+    -- ------------------------------------------------------------------
+    local function releaseTexture(tex)
+        -- Если в вашей версии mimgui есть явное освобождение - используем его,
+        -- иначе просто отпускаем ссылку (текстуру заберёт GC).
+        if type(imgui.ReleaseTexture) == 'function' then pcall(imgui.ReleaseTexture, tex) end
+    end
+
+    local function releaseAllTextures()
+        for id, c in pairs(texCache) do releaseTexture(c.tex); texCache[id] = nil end
+        texCount = 0
+        texFailed = {}
+        collectgarbage()
+    end
+
+    local function getTexture(id)
+        local c = texCache[id]
+        if c then c.used = state.frame; return c.tex, c.w, c.h end
+        local info = state.images[id]
+        if not info then return nil, 'missing' end
+        if texFailed[id] then return nil, 'failed' end
+        if loadsThisFrame >= MAX_LOADS_PER_FRAME then return nil, 'loading' end
+        loadsThisFrame = loadsThisFrame + 1
+        local ok, tex = pcall(imgui.CreateTextureFromFile, info.path)
+        if not ok or isNull(tex) then texFailed[id] = true; return nil, 'failed' end
+        local w, h = pngSize(info.path)
+        texCache[id] = { tex = tex, w = w, h = h, used = state.frame }
+        texCount = texCount + 1
+        return tex, w, h
+    end
+
+    local function trimTextures()
+        if texCount <= TEX_CACHE_MAX then return end
+        local list = {}
+        for id, c in pairs(texCache) do
+            if c.used < state.frame - 1 then list[#list + 1] = { id = id, used = c.used } end
+        end
+        table.sort(list, function(a, b) return a.used < b.used end)
+        local target = math.floor(TEX_CACHE_MAX * 0.75)
+        for _, e in ipairs(list) do
+            if texCount <= target then break end
+            releaseTexture(texCache[e.id].tex)
+            texCache[e.id] = nil
+            texCount = texCount - 1
+        end
+    end
+
+    -- ------------------------------------------------------------------
+    -- Обновление базы (в отдельном потоке)
+    -- ------------------------------------------------------------------
+    -- Список транспорта из самой игры: IDE-файлы Radmir зашифрованы, поэтому опрашиваем
+    -- движок через функции MoonLoader. Работает после входа на сервер (когда модели зарегистрированы).
+    local function scanRuntimeModels(base, gxt)
+        local added = 0
+        for id = 400, RUNTIME_MAX_ID do
+            local isVeh = false
+            for _, fname in ipairs(VEH_CHECKS) do
+                local fn = _G[fname]
+                if fn then
+                    local ok, r = pcall(fn, id)
+                    if ok and r then isVeh = true; break end
+                end
+            end
+
+            local key
+            if isVeh or id <= 611 then
+                local ok, k = pcall(getNameOfVehicleModel, id)
+                if ok and type(k) == 'string' and #k > 0 and k:match('^[%w_%-%. ]+$') then key = k end
+            end
+
+            if isVeh or (id <= 611 and key) then
+                if not base[id] then base[id] = key or ('model_' .. id); added = added + 1 end
+                if key and getGxtText then
+                    local ok, txt = pcall(getGxtText, key)
+                    if ok and type(txt) == 'string' and #txt > 0 and not txt:find('ERROR', 1, true) then
+                        -- GXT с кириллицей идёт в кодировке шрифта игры и читается как мусор,
+                        -- поэтому берём только чистый ASCII; русские названия - из списка названий
+                        if not txt:find('[\128-\255]') and not txt:find('?', 1, true) then
+                            gxt[id] = txt
+                        end
+                    end
+                end
+            end
+            if id % 400 == 0 then wait(0) end
+        end
+        return added
+    end
+
+    local function refreshDatabase(force, rt)
+        if state.busy then return end
+        state.busy = true
+        lua_thread.create(function()
+            local ok, err = xpcall(function()
+                state.status = 'Поиск файлов транспорта...'
+                print('[radmir_cars] папка игры: ' .. getGameDirectory())
+                local files = collectSources()
+                print('[radmir_cars] найдено файлов IDE/DAT: ' .. #files)
+                local vp = getGameDirectory() .. '\\data\\vehicles.ide'
+                local vtext = readFile(vp)
+                print('[radmir_cars] data\\vehicles.ide: ' .. (vtext and (#vtext .. ' байт') or 'НЕ НАЙДЕН'))
+                local sig = buildSignature(files)
+
+                local base, gxt
+                if not force then base, gxt = loadCache(sig) end
+                local fromCache = base ~= nil
+                gxt = gxt or {}
+                if fromCache then
+                    state.status = 'База загружена из кэша'
+                else
+                    state.status = 'Парсинг IDE (' .. #files .. ' файлов)...'
+                    base = parseAllSources(files)
+                end
+
+                local spawned = false
+                pcall(function() spawned = sampIsLocalPlayerSpawned() end)
+                if spawned and (force or rt or not fromCache) then
+                    state.status = 'Сканирование моделей транспорта в игре...'
+                    local n = scanRuntimeModels(base, gxt)
+                    print('[radmir_cars] из игры добавлено машин: ' .. n)
+                elseif not spawned and not next(base) then
+                    print('[radmir_cars] IDE пусты, ждём спавна на сервере для сканирования моделей')
+                end
+                if next(base) then saveCache(sig, base, gxt) end
+
+                local names = loadNames()
+                -- ID из списка названий, которых не нашлось в игре, тоже показываем
+                for id in pairs(names) do
+                    if not base[id] then base[id] = 'model_' .. id end
+                end
+                for id, g in pairs(gxt) do
+                    if not names[id] then names[id] = g end
+                end
+                state.cars = buildCarList(base, names)
+                state.byId = {}
+                for _, c in ipairs(state.cars) do state.byId[c.id] = c end
+                whLabels = {}
+                state.dbVer = state.dbVer + 1
+                print('[radmir_cars] машин в базе: ' .. #state.cars)
+
+                state.status = 'Индексация иконок...'
+                local idx, webp = buildImageIndex()
+                local n = 0
+                for _ in pairs(idx) do n = n + 1 end
+                state.images, state.imgCount, state.webpSkipped = idx, n, webp
+                releaseAllTextures()
+                print('[radmir_cars] иконок найдено: ' .. n .. ', webp пропущено: ' .. webp)
+                state.status = string.format('Файлов IDE: %d | машин: %d', #files, #state.cars)
+            end, debug.traceback)
+            if not ok then
+                print('[radmir_cars] ОШИБКА: ' .. tostring(err))
+                state.status = 'Ошибка (см. консоль MoonLoader)'
+            end
+            state.busy = false
+        end)
+    end
+
+    -- ------------------------------------------------------------------
+    -- Фильтр
+    -- ------------------------------------------------------------------
+    local function rebuildFilter(q)
+        local out = {}
+        if q == '' then
+            out = state.cars
+        else
+            for _, car in ipairs(state.cars) do
+                if car.idstr:find(q, 1, true) or car.lname:find(q, 1, true) then out[#out + 1] = car end
+            end
+        end
+        state.filtered  = out
+        state.lastQuery = q
+        state.filterVer = state.dbVer
+        state.resetScroll = true
+    end
+
+    -- ------------------------------------------------------------------
+    -- Действие по клику
+    -- ------------------------------------------------------------------
+    local function later(fn) outbox[#outbox + 1] = fn end
+
+    local function onCarClicked(car, idOnly)
+        local label = idOnly and tostring(car.id) or (car.id .. ' - ' .. car.name)
+        if cfg.copy[0] then imgui.SetClipboardText(label) end
+
+        if cfg.chat[0] then
+            later(function()
+                pcall(function()
+                    local msg = string.format('{FF3844}[Cars] {FFFFFF}ID: {8CC8FF}%d{FFFFFF} | %s%s',
+                        car.id, car.name, cfg.copy[0] and ' {AAAAAA}(скопировано)' or '')
+                    sampAddChatMessage(u8:decode(msg), -1)
+                end)
+            end)
+        end
+
+        if cfg.spawn[0] then
+            local tpl = trim(ffi.string(cfg.spawnCmd))
+            if tpl ~= '' then
+                local cmd
+                if tpl:find('%%d') then cmd = tpl:gsub('%%d', tostring(car.id)) else cmd = tpl .. ' ' .. car.id end
+                later(function() pcall(function() sampSendChat(u8:decode(cmd)) end) end)
+            end
+        end
+
+        state.toast = (idOnly and 'ID скопирован: ' or 'Выбрано: ') .. label
+        state.toastUntil = os.clock() + 2.5
+    end
+
+    -- ------------------------------------------------------------------
+    -- WH: линии и названия выбранных машин в мире
+    -- ------------------------------------------------------------------
+    local function whCount()
+        local n = 0
+        for _ in pairs(state.wh) do n = n + 1 end
+        return n
+    end
+
+    local function toggleWh(car)
+        if state.wh[car.id] then
+            state.wh[car.id] = nil
+            state.toast = 'WH выключен: ' .. car.name
+        else
+            state.wh[car.id] = true
+            cfg.whOn[0] = true -- выбрали машину - подсветка сразу работает
+            state.toast = 'WH включён: ' .. car.name
+        end
+        state.toastUntil = os.clock() + 2.5
+        markSave()
+    end
+
+    local function whColorArgb()
+        local function c(v) return math.floor(math.max(0, math.min(1, v)) * 255 + 0.5) end
+        local a, r, g, b = c(cfg.whColor[3]), c(cfg.whColor[0]), c(cfg.whColor[1]), c(cfg.whColor[2])
+        return bit.bor(b, bit.lshift(g, 8), bit.lshift(r, 16), bit.lshift(a, 24))
+    end
+
+    local function whLabel(id)
+        local l = whLabels[id]
+        if not l then
+            local car = state.byId[id]
+            l = u8:decode(car and car.name or ('ID ' .. id)) -- UTF-8 -> CP1251 для render-шрифта
+            whLabels[id] = l
+        end
+        return l
+    end
+
+    local function renderWh()
+        local px, py, pz = getCharCoordinates(PLAYER_PED)
+        local col = whColorArgb()
+        local mx, my = convert3DCoordsToScreen(px, py, pz)
+        for _, veh in ipairs(getAllVehicles()) do
+            local model = getCarModel(veh)
+            if state.wh[model] then
+                local x, y, z = getCarCoordinates(veh)
+                if select(4, convert3DCoordsToScreenEx(x, y, z)) > 1 then
+                    local sx, sy = convert3DCoordsToScreen(x, y, z)
+                    renderDrawLine(sx, sy, mx, my, 2, col)
+                    local label = whLabel(model)
+                    renderFontDrawText(whFont, label, sx - renderGetFontDrawTextLength(whFont, label) / 2, sy, col)
+                end
+            end
+        end
+    end
+
+    -- ------------------------------------------------------------------
+    -- Карточка
+    -- ------------------------------------------------------------------
+    local function drawCard(car, cardW, cardH, imgH, pad)
+        local dl = imgui.GetWindowDrawList()
+        local pressed = imgui.InvisibleButton('##rc_card' .. car.id, ImVec2(cardW, cardH))
+        local hovered = imgui.IsItemHovered()
+        local rclick  = hovered and imgui.IsMouseClicked(1)
+        local p1, p2  = imgui.GetItemRectMin(), imgui.GetItemRectMax()
+        local fa      = ux.fade
+        local whOn    = state.wh[car.id]
+        local fnt     = Fonts.smallBold
+
+        -- геометрия
+        local b1 = ImVec2(p1.x + pad, p1.y + pad)
+        local b2 = ImVec2(p2.x - pad, p1.y + pad + imgH)
+        local ty = b2.y + 6
+        local by = ty + NAME_H + 4
+        local whW = 46
+        local idLabel = 'ID ' .. car.idstr
+        if textWidth(idLabel, fnt) + 12 + whW + 4 > (p2.x - p1.x) - pad * 2 then idLabel = car.idstr end
+        local idW = textWidth(idLabel, fnt) + 12
+        local wmin = ImVec2(p2.x - pad - whW, by)
+        local wmax = ImVec2(p2.x - pad, by + BADGE_H)
+        local whHover = hovered and imgui.IsMouseHoveringRect(wmin, wmax)
+
+        local hk = ux.anim('c' .. car.id, hovered and 1 or 0, 14)
+        local wk = ux.anim('w' .. car.id, whHover and 1 or 0, 18)
+
+        -- фон и рамка карточки
+        local bg = ux.mix(P.card, P.cardHi, hk)
+        dl:AddRectFilled(p1, p2, u32(bg, fa), 10)
+        if whOn then dl:AddRectFilled(p1, p2, u32(P.success, 0.06 * fa), 10) end
+        if whOn then
+            dl:AddRect(p1, p2, u32(P.success, (0.55 + 0.35 * hk) * fa), 10, nil, 1.2)
+        else
+            dl:AddRect(p1, p2, u32(ux.mix(P.border, P.accent, hk), (0.6 + 0.35 * hk) * fa), 10, nil, 1)
+        end
+
+        -- превью
+        dl:AddRectFilled(b1, b2, u32(P.bg, fa), 8)
+        local tex, tw, th = getTexture(car.id)
+        if tex then
+            local aw, ah = b2.x - b1.x, b2.y - b1.y
+            local dw, dh = aw, ah
+            if tw and th and tw > 0 and th > 0 then
+                local sc = math.min(aw / tw, ah / th)
+                dw, dh = tw * sc, th * sc
+            end
+            local z = 1 + 0.06 * hk -- лёгкий zoom при наведении
+            dw, dh = dw * z, dh * z
+            local x1 = b1.x + (aw - dw) / 2
+            local y1 = b1.y + (ah - dh) / 2
+            local tint = math.floor(255 * fa + 0.5) * 16777216 + 16777215
+            dl:PushClipRect(b1, b2, true)
+            dl:AddImage(tex, ImVec2(x1, y1), ImVec2(x1 + dw, y1 + dh), ImVec2(0, 0), ImVec2(1, 1), tint)
+            dl:PopClipRect()
+        else
+            local cx, cy = (b1.x + b2.x) / 2, (b1.y + b2.y) / 2
+            drawNavIcon(dl, 15, cx, cy - 20, { 0.32, 0.29, 0.30 })
+            local ts = textWidth(car.idstr, Fonts.heading)
+            text(dl, cx - ts / 2, cy - 8, u32(P.text, fa), car.idstr, Fonts.heading)
+            local loading = (th == 'loading')
+            local label = loading and 'LOADING...' or 'NO IMAGE'
+            local la = loading and (0.55 + 0.35 * math.sin(os.clock() * 5)) or 1
+            local lw = textWidth(label, fnt)
+            text(dl, cx - lw / 2, cy + 14, u32(P.dim, la * fa), label, fnt)
+        end
+
+        -- название (с плавным затуханием, если не влезло)
+        local nx1, nx2 = p1.x + pad, p2.x - pad
+        dl:PushClipRect(ImVec2(nx1, ty), ImVec2(nx2, ty + NAME_H + 2), true)
+        text(dl, nx1, ty, u32(P.text, fa), car.name, fnt)
+        dl:PopClipRect()
+        if textWidth(car.name, fnt) > nx2 - nx1 then
+            local c0, c1 = u32(bg, 0), u32(bg, fa)
+            dl:AddRectFilledMultiColor(ImVec2(nx2 - 22, ty), ImVec2(nx2, ty + NAME_H + 2), c0, c1, c1, c0)
+        end
+
+        -- ID слева
+        dl:AddRectFilled(ImVec2(nx1, by), ImVec2(nx1 + idW, by + BADGE_H), u32(P.accent, 0.20 * fa), 7)
+        text(dl, nx1 + 6, by + 4, u32(P.text, fa), idLabel, fnt)
+
+        -- кнопка WH справа
+        if whOn then
+            dl:AddRectFilled(wmin, wmax, u32(P.success, (0.85 + 0.15 * wk) * fa), 7)
+        else
+            dl:AddRectFilled(wmin, wmax, u32(ux.mix(P.cardHi, P.border, wk), (0.55 + 0.45 * wk) * fa), 7)
+            dl:AddRect(wmin, wmax, u32(ux.mix(P.border, P.text, wk), 0.8 * fa), 7, nil, 1)
+        end
+        local icx, icy = wmin.x + 11, wmin.y + BADGE_H * 0.5
+        if whOn then
+            local dk = u32({ 0.02, 0.08, 0.04 }, fa)
+            dl:AddLine(ImVec2(icx - 3.5, icy), ImVec2(icx - 1, icy + 3), dk, 1.8)
+            dl:AddLine(ImVec2(icx - 1, icy + 3), ImVec2(icx + 3.5, icy - 3), dk, 1.8)
+        else
+            dl:AddCircle(ImVec2(icx, icy), 3.5, u32(ux.mix(P.muted, P.text, wk), fa), 12, 1.4)
+        end
+        local wcol = whOn and u32({ 0.02, 0.08, 0.04 }, fa) or u32(ux.mix(P.muted, P.text, wk), fa)
+        text(dl, wmin.x + 20, wmin.y + 4, wcol, 'WH', fnt)
+
+        -- короткая вспышка после выбора
+        if ux.flashId == car.id then
+            local k = 1 - (os.clock() - ux.flashT) / 0.3
+            if k > 0 then
+                dl:AddRectFilled(p1, p2, u32({ 1, 1, 1 }, 0.10 * k * fa), 10)
+            else
+                ux.flashId = nil
+            end
+        end
+
+        -- подсказка
+        if ux.tipReady(car.id, hovered) then
+            if whHover then
+                ux.tip(whOn and 'Убрать подсветку в мире' or 'Подсветить эту машину в мире (WH)')
+            else
+                ux.tip(car.name, 'ID ' .. car.idstr .. ' | ' .. car.sys, 'ЛКМ - выбрать   ПКМ - скопировать только ID')
+            end
+        end
+
+        if pressed then
+            if whHover then
+                toggleWh(car)
+            else
+                ux.flashId, ux.flashT = car.id, os.clock()
+                onCarClicked(car, false)
+            end
+        elseif rclick and not whHover then
+            ux.flashId, ux.flashT = car.id, os.clock()
+            onCarClicked(car, true)
+        end
+    end
+
+    -- ------------------------------------------------------------------
+    -- Сетка (виртуализация вручную: рисуем только видимые ряды)
+    -- ------------------------------------------------------------------
+    local function drawGrid(w, gridH)
+        local style = imgui.GetStyle()
+        imgui.BeginChild('##rc_grid', ImVec2(w, gridH), false)
+        if state.resetScroll then imgui.SetScrollY(0); state.resetScroll = false end
+
+        local dl = imgui.GetWindowDrawList()
+        local filtered, shown = state.filtered, #state.filtered
+        local gap  = 8
+        local gridW = imgui.GetWindowWidth() - style.ScrollbarSize - 2
+        local cardW = math.floor((gridW - gap * (COLS - 1)) / COLS)
+        local pad   = 8
+        local imgH  = math.floor((cardW - pad * 2) * 0.62)
+        local cardH = pad + imgH + 6 + NAME_H + 4 + BADGE_H + pad
+        local rowH  = cardH + gap
+        local rows  = math.ceil(shown / COLS)
+
+        if shown == 0 then
+            -- пустое состояние: загрузка / база пуста / ничего не найдено
+            local p = imgui.GetCursorScreenPos()
+            local cx = p.x + gridW / 2
+            local top = p.y + math.max(8, (gridH - 170) / 2)
+            local f = ux.fade
+            dl:AddRectFilled(ImVec2(cx - 28, top), ImVec2(cx + 28, top + 56), u32(P.accent, 0.16 * f), 14)
+            dl:AddRect(ImVec2(cx - 28, top), ImVec2(cx + 28, top + 56), u32(P.accent, 0.6 * f), 14, nil, 1.2)
+            local title, l1, l2
+            if state.busy then
+                ux.spinner(dl, cx, top + 28, 12, P.accent)
+                title, l1 = 'Загрузка базы...', state.status
+            else
+                drawNavIcon(dl, 15, cx, top + 28, { 1.0, 0.45, 0.48 })
+                if #state.cars == 0 then
+                    title = 'База машин пуста'
+                    l1 = 'Зайдите на сервер - после спавна список соберётся сам,'
+                    l2 = 'или нажмите "Обновить базу" вверху.'
+                else
+                    title = 'Ничего не найдено'
+                    l1 = 'Проверьте ID или название машины.'
+                end
+            end
+            text(dl, cx - textWidth(title, Fonts.heading) / 2, top + 68, u32(P.text, f), title, Fonts.heading)
+            text(dl, cx - textWidth(l1, Fonts.smallBold) / 2, top + 98, u32(P.muted, f), l1, Fonts.smallBold)
+            if l2 then
+                text(dl, cx - textWidth(l2, Fonts.smallBold) / 2, top + 118, u32(P.muted, f), l2, Fonts.smallBold)
+            end
+            imgui.Dummy(ImVec2(1, 1))
+        else
+            local scrollY = imgui.GetScrollY()
+            local viewH   = imgui.GetWindowHeight()
+            local first   = math.max(0, math.floor(scrollY / rowH))
+            local last    = math.min(rows - 1, math.floor((scrollY + viewH) / rowH))
+            for row = first, last do
+                local y = row * rowH
+                for col = 0, COLS - 1 do
+                    local car = filtered[row * COLS + col + 1]
+                    if not car then break end
+                    imgui.SetCursorPos(ImVec2(col * (cardW + gap), y))
+                    drawCard(car, cardW, cardH, imgH, pad)
+                end
+            end
+            imgui.SetCursorPos(ImVec2(0, rows * rowH))
+            imgui.Dummy(ImVec2(1, 1))
+        end
+        imgui.EndChild()
+        trimTextures()
+    end
+
+    -- ------------------------------------------------------------------
+    -- Вкладка хаба
+    -- ------------------------------------------------------------------
+    function M.render(w)
+        state.frame = state.frame + 1
+        loadsThisFrame = 0
+        ux.tick()
+        local dl  = imgui.GetWindowDrawList()
+        local fnt = Fonts.smallBold
+
+        -- верхняя панель: поиск + очистка + обновление базы
+        local clrW, btnW, gp = 36, 140, 6
+        imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, ImVec2(40, 9))
+        imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, 9)
+        imgui.PushItemWidth(w - btnW - clrW - gp * 2)
+        ux.searchInput(searchBuf)
+        imgui.PopItemWidth()
+        imgui.PopStyleVar(2)
+        local focused = imgui.IsItemActive()
+        local imin, imax = imgui.GetItemRectMin(), imgui.GetItemRectMax()
+        local hh = imax.y - imin.y
+
+        -- подсветка рамки при фокусе + лупа
+        local fk = ux.anim('search_focus', focused and 1 or 0, 14)
+        if fk > 0 then
+            dl:AddRect(ImVec2(imin.x - 1, imin.y - 1), ImVec2(imax.x + 1, imax.y + 1),
+                u32(P.accent, 0.7 * fk), 9, nil, 1.5)
+        end
+        local lc = u32(ux.mix(P.muted, P.text, fk))
+        local mx, my = imin.x + 20, imin.y + hh / 2
+        dl:AddCircle(ImVec2(mx - 1.5, my - 1.5), 5.5, lc, 14, 1.6)
+        dl:AddLine(ImVec2(mx + 2.5, my + 2.5), ImVec2(mx + 7, my + 7), lc, 1.8)
+
+        -- кнопка "очистить поиск"
+        imgui.SameLine(0, gp)
+        local has = searchBuf[0] ~= 0
+        local cp = imgui.GetCursorScreenPos()
+        imgui.InvisibleButton('##rc_clear', ImVec2(clrW, hh))
+        local chov = has and imgui.IsItemHovered()
+        if has and imgui.IsItemClicked() then ffi.fill(searchBuf, ffi.sizeof(searchBuf), 0) end
+        local ck = ux.anim('clear_hover', chov and 1 or 0, 18)
+        dl:AddRectFilled(cp, ImVec2(cp.x + clrW, cp.y + hh), u32(P.cardHi, has and (0.55 + 0.40 * ck) or 0.30), 9)
+        dl:AddRect(cp, ImVec2(cp.x + clrW, cp.y + hh), u32(P.border, has and (0.55 + 0.30 * ck) or 0.30), 9, nil, 1)
+        local xc = u32(ux.mix(has and P.muted or P.dim, P.text, ck), has and 1 or 0.6)
+        local ccx, ccy = cp.x + clrW / 2, cp.y + hh / 2
+        dl:AddLine(ImVec2(ccx - 4, ccy - 4), ImVec2(ccx + 4, ccy + 4), xc, 1.8)
+        dl:AddLine(ImVec2(ccx + 4, ccy - 4), ImVec2(ccx - 4, ccy + 4), xc, 1.8)
+        if has and ux.tipReady('rc_clear', chov) then ux.tip('Очистить поиск') end
+
+        -- кнопка обновления базы
+        imgui.SameLine(0, gp)
+        local rp = imgui.GetCursorScreenPos()
+        if Ui.button('rc_refresh', ru(state.busy and 'Обновление' or 'Обновить базу'), btnW, hh, nil, state.busy)
+            and not state.busy then
+            refreshDatabase(true)
+        end
+        if state.busy then ux.spinner(dl, rp.x + 16, rp.y + hh / 2, 5.5, P.warning) end
+
+        local q = lowerUtf8(trim(ffi.string(searchBuf)))
+        if q ~= state.lastQuery or state.filterVer ~= state.dbVer then
+            local dbChanged = state.filterVer ~= state.dbVer
+            rebuildFilter(q)
+            ux.fadeT = os.clock() - (dbChanged and 0 or 0.12) -- при вводе анимация мягче
+        end
+
+        imgui.Dummy(ImVec2(1, 8))
+
+        -- строка состояния: счётчик слева, статус/уведомление справа
+        local ip = imgui.GetCursorScreenPos()
+        text(dl, ip.x + 2, ip.y + 4, u32(P.muted),
+            string.format('Показано: %d из %d', #state.filtered, #state.cars), fnt)
+
+        local t = os.clock()
+        local rtext, rcol, rmode
+        if t < state.toastUntil then
+            rtext, rcol, rmode = state.toast, P.success, 'toast'
+        elseif state.busy then
+            rtext, rcol, rmode = state.status, P.warning, 'busy'
+        else
+            rtext, rcol, rmode = string.format('Иконок: %d | webp пропущено: %d | в VRAM: %d',
+                state.imgCount, state.webpSkipped, texCount), P.dim, 'idle'
+        end
+        if rmode == 'idle' then
+            text(dl, ip.x + w - textWidth(rtext, fnt) - 2, ip.y + 4, u32(rcol), rtext, fnt)
+        else
+            if state.toastUntil ~= ux.toastUntil then ux.toastUntil = state.toastUntil; ux.toastT = t end
+            local a = 1
+            if rmode == 'toast' then
+                a = math.max(0, math.min(1, (t - ux.toastT) / 0.18, (state.toastUntil - t) / 0.35))
+            end
+            local pw = math.min(w - 170, textWidth(rtext, fnt) + 34)
+            local px = ip.x + w - pw
+            dl:AddRectFilled(ImVec2(px, ip.y), ImVec2(px + pw, ip.y + 22), u32(rcol, 0.14 * a), 11)
+            dl:AddRect(ImVec2(px, ip.y), ImVec2(px + pw, ip.y + 22), u32(rcol, 0.45 * a), 11, nil, 1)
+            if rmode == 'busy' then
+                ux.spinner(dl, px + 12, ip.y + 11, 4, rcol, a)
+            else
+                dl:AddCircleFilled(ImVec2(px + 12, ip.y + 11), 3.2, u32(rcol, a), 10)
+            end
+            dl:PushClipRect(ImVec2(px + 22, ip.y), ImVec2(px + pw - 6, ip.y + 22), true)
+            text(dl, px + 22, ip.y + 4, u32(rcol, a), rtext, fnt)
+            dl:PopClipRect()
+        end
+
+        -- бегущая полоска, пока идёт обновление базы
+        if state.busy then
+            local ly = ip.y + 24
+            dl:AddRectFilled(ImVec2(ip.x, ly), ImVec2(ip.x + w, ly + 2), u32(P.border, 0.5), 1)
+            local seg = w * 0.28
+            local sx = ip.x - seg + (w + seg) * ((t * 0.9) % 1)
+            local x1, x2 = math.max(ip.x, sx), math.min(ip.x + w, sx + seg)
+            if x2 > x1 then dl:AddRectFilled(ImVec2(x1, ly), ImVec2(x2, ly + 2), u32(P.warning, 0.9), 1) end
+        end
+        imgui.Dummy(ImVec2(w, 28))
+
+        -- сетка
+        local gridH = math.max(120, imgui.GetContentRegionAvail().y - FOOT_H - 18)
+        drawGrid(w, gridH)
+        imgui.Dummy(ImVec2(1, 8))
+
+        -- нижняя панель: две понятные строки с подписями
+        local fp = imgui.GetCursorScreenPos()
+        dl:AddRectFilled(fp, ImVec2(fp.x + w, fp.y + FOOT_H), u32(P.card), 12)
+        dl:AddRect(fp, ImVec2(fp.x + w, fp.y + FOOT_H), u32(P.border, 0.7), 12, nil, 1)
+
+        local rowH, capW = 32, 100
+        local y1, y2 = fp.y + 12, fp.y + 12 + 32 + 8
+        dl:AddLine(ImVec2(fp.x + 16, y1 + rowH + 4), ImVec2(fp.x + w - 16, y1 + rowH + 4), u32(P.border, 0.45), 1)
+        local x0 = fp.x + 16 + capW
+
+        -- строка 1: что происходит при клике по машине
+        text(dl, fp.x + 16, y1 + 9, u32(P.muted), 'При клике:', fnt)
+        local x = x0
+        local cl, cw = ux.chip('copy', 'В буфер', cfg.copy[0], P.accent, x, y1, rowH,
+            'Копировать "ID - название" в буфер обмена')
+        if cl then cfg.copy[0] = not cfg.copy[0]; markSave() end
+        x = x + cw + 6
+        cl, cw = ux.chip('chat', 'В чат', cfg.chat[0], P.accent, x, y1, rowH,
+            'Писать выбранную машину в чат')
+        if cl then cfg.chat[0] = not cfg.chat[0]; markSave() end
+        x = x + cw + 6
+        cl, cw = ux.chip('spawn', 'Команда', cfg.spawn[0], P.accent, x, y1, rowH,
+            'Отправлять команду при выборе машины. %d в команде заменится на ID')
+        if cl then cfg.spawn[0] = not cfg.spawn[0]; markSave() end
+        x = x + cw + 10
+        local rest = fp.x + w - 16 - x
+        if cfg.spawn[0] then
+            imgui.SetCursorScreenPos(ImVec2(x, y1 + 2))
+            imgui.PushStyleVarVec2(imgui.StyleVar.FramePadding, ImVec2(10, 6))
+            imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, 8)
+            imgui.PushItemWidth(math.max(60, rest))
+            if imgui.InputTextWithHint('##rc_cmd', '/команда %d', cfg.spawnCmd, ffi.sizeof(cfg.spawnCmd)) then
+                markSave()
+            end
+            imgui.PopItemWidth()
+            imgui.PopStyleVar(2)
+        else
+            dl:PushClipRect(ImVec2(x, y1), ImVec2(x + math.max(0, rest), y1 + rowH), true)
+            text(dl, x, y1 + 9, u32(P.dim), 'ЛКМ - выбрать | ПКМ - только ID', fnt)
+            dl:PopClipRect()
+        end
+
+        -- строка 2: WH (подсветка машин в мире)
+        text(dl, fp.x + 16, y2 + 9, u32(P.muted), 'Подсветка WH:', fnt)
+        x = x0
+        cl, cw = ux.chip('wh', 'Включена', cfg.whOn[0], P.success, x, y2, rowH,
+            'Линии и названия выбранных машин прямо в игровом мире')
+        if cl then cfg.whOn[0] = not cfg.whOn[0]; markSave() end
+        x = x + cw + 8
+        imgui.SetCursorScreenPos(ImVec2(x, y2 + 6))
+        imgui.PushStyleVarFloat(imgui.StyleVar.FrameRounding, 6)
+        if imgui.ColorEdit4('##rc_whcolor', cfg.whColor, imgui.ColorEditFlags.NoInputs) then markSave() end
+        imgui.PopStyleVar()
+        x = x + imgui.GetItemRectSize().x + 12
+
+        local n = whCount()
+        local rw = 140
+        local info = (n > 0) and ('Выбрано машин: ' .. n) or 'Нажмите WH на карточке'
+        dl:PushClipRect(ImVec2(x, y2), ImVec2(fp.x + w - 16 - rw - 8, y2 + rowH), true)
+        text(dl, x, y2 + 9, u32(n > 0 and P.muted or P.dim), info, fnt)
+        dl:PopClipRect()
+
+        imgui.SetCursorScreenPos(ImVec2(fp.x + w - 16 - rw, y2 + 1))
+        if Ui.button('rc_whclear', ru('Сбросить WH (' .. n .. ')'), rw, 30, nil, n == 0) then
+            state.wh = {}
+            markSave()
+        end
+
+        imgui.SetCursorScreenPos(ImVec2(fp.x, fp.y + FOOT_H))
+        imgui.Dummy(ImVec2(w, 4))
+    end
+
+    -- ------------------------------------------------------------------
+    -- Интерфейс для хаба
+    -- ------------------------------------------------------------------
+    function M.whActive() return cfg.whOn[0] and next(state.wh) ~= nil end
+
+    function M.setWh(v)
+        cfg.whOn[0] = v and true or false
+        if v and whCount() == 0 then
+            state.toast = 'Выберите машины: значок WH на карточке'
+            state.toastUntil = os.clock() + 3
+        end
+        markSave()
+    end
+
+    function M.toggleMaster() M.setWh(not M.whActive()) end
+
+    function M.statusText() -- CP1251 для Ui.moduleCard
+        local n = whCount()
+        if M.whActive() then return ru('WH: выбрано машин ' .. n) end
+        if n > 0 then return ru('WH выключен, выбрано: ' .. n) end
+        return ru('Выберите машины для WH')
+    end
+
+    function M.infoText() -- CP1251 для боковой панели
+        local n = whCount()
+        if M.whActive() then return ru('WH: машин ' .. n) end
+        return ru('Каталог: ' .. #state.cars .. ' машин')
+    end
+
+    function M.open()
+        if State.window[0] and State.tab == TAB_CARS then
+            State.window[0] = false
+        else
+            State.tab = TAB_CARS
+            State.window[0] = true
+        end
+    end
+
+    function M.init()
+        if inited then return end
+        inited = true
+        loadSettings()
+        sampRegisterChatCommand('cars', M.open)
+        sampRegisterChatCommand('whcar', function()
+            cfg.whOn[0] = not cfg.whOn[0]
+            markSave()
+            sampAddChatMessage(u8:decode('{FF3844}[Cars] {FFFFFF}WH: ' .. (cfg.whOn[0] and 'включён' or 'выключен')), -1)
+        end)
+        refreshDatabase(false)
+    end
+
+    -- вызывается каждый кадр из main() хаба
+    function M.update()
+        if not inited then return end
+
+        if cfg.whOn[0] and next(state.wh) then pcall(renderWh) end
+
+        -- после спавна один раз опрашиваем модели игры
+        if not autoScanned and not state.busy then
+            local spawned = false
+            pcall(function() spawned = sampIsLocalPlayerSpawned() end)
+            if spawned then
+                autoScanned = true
+                refreshDatabase(false, true)
+            end
+        end
+
+        if wasKeyPressed(OPEN_KEY) and not sampIsChatInputActive() and not sampIsDialogActive()
+            and not isPauseMenuActive() then
+            M.open()
+        end
+
+        -- окно скрыто или открыта другая вкладка: освобождаем VRAM
+        if texCount > 0 and not (State.window[0] and State.tab == TAB_CARS) then
+            releaseAllTextures()
+        end
+
+        if saveAt and os.clock() >= saveAt then
+            saveAt = nil
+            saveSettings()
+        end
+
+        while #outbox > 0 do
+            local fn = table.remove(outbox, 1)
+            pcall(fn)
+        end
+    end
+
+    function M.shutdown()
+        if inited then saveSettings() end
+        releaseAllTextures()
+    end
+
+    return M
+end)()
+
 local function runningModule()
-    if bot.on then return "fish" elseif truck.enabled then return "truck" elseif trainbot.enabled then return "train" elseif Ohota.enabled then return "hunt" elseif svalka.active[0] then return "svalka" elseif caseCatcher.enabled[0] then return "case" elseif shkola.enabled[0] then return "school" elseif ezsim.enabled then return "sim" elseif metsearch.enabled then return "met" end
+    if bot.on then return "fish" elseif truck.enabled then return "truck" elseif trainbot.enabled then return "train" elseif Ohota.enabled then return "hunt" elseif svalka.active[0] then return "svalka" elseif caseCatcher.enabled[0] then return "case" elseif shkola.enabled[0] then return "school" elseif ezsim.enabled then return "sim" elseif metsearch.enabled then return "met" elseif ugon.armed then return "ugon" elseif RadmirCars.whActive() then return "cars" end
     return nil
 end
 
@@ -3120,6 +5182,8 @@ local function currentModule()
     if State.tab == TAB_SCHOOL then return "school" end
     if State.tab == TAB_SIM then return "sim" end
     if State.tab == TAB_MET then return "met" end
+    if State.tab == TAB_CARS then return "cars" end
+    if State.tab == TAB_UGON then return "ugon" end
     return "fish"
 end
 
@@ -3133,6 +5197,8 @@ local MODULE_NAMES = {
     school = ru("Школа"),
     sim = ru("SIM-карта"),
     met = ru("Металлоискатель"),
+    cars = ru("Каталог авто"),
+    ugon = ru("Автоугон"),
 }
 
 local function resetSettings()
@@ -3212,6 +5278,14 @@ local function renderHome(w)
         or (#metsearch.points >= 3 and (ru("Углов зоны: ") .. #metsearch.points) or ru("Зона не задана"))
     Ui.moduleCard("m_met", ru("Металлоискатель"), ru("Автопоиск и раскопка кладов"), 9, metsearch.enabled, metStatus, w,
         metsearch.toggle, function() State.tab = TAB_MET end)
+
+    Ui.moduleCard("m_ugon", ru("Автоугон"), ru("Автоввод кода взлома авто"), 16, ugon.armed,
+        ugon.armed and ru("Ожидание пакета Hacking...") or (ugon.last ~= "" and (ru("Последний код: ") .. ugon.last) or ru("Ожидает запуска")), w,
+        ugon.toggle, function() State.tab = TAB_UGON end)
+
+    Ui.moduleCard("m_cars", ru("Каталог авто"), ru("Иконки, ID и WH машин в мире"), 15, RadmirCars.whActive(),
+        RadmirCars.statusText(), w,
+        RadmirCars.toggleMaster, function() State.tab = TAB_CARS end)
 
     -- ����� ��� ������� ������
     local pp = imgui.GetCursorScreenPos()
@@ -3847,9 +5921,15 @@ local function renderSidebar(winPos)
     -- ���������
     local navY = 78
     local navAvail = (SB_X + H - SB_X * 2 - 174) - navY - 6
-    local rowH = math.max(22, math.min(32, math_floor(navAvail / math.max(#Tabs, 1))))
+    local rowH = math.max(26, math.min(32, math_floor(navAvail / math.max(#Tabs, 1))))
+    -- список вкладок в прокручиваемой области (колесо мыши над списком)
+    imgui.SetCursorPos(ImVec2(SB_X + 10, navY))
+    imgui.BeginChild("##nav_scroll", ImVec2(SB_W - 20, navAvail), false, imgui.WindowFlags.NoScrollbar)
+    do
+    local dl = imgui.GetWindowDrawList()
+    local cwp = imgui.GetWindowPos()
     for i, tab in ipairs(Tabs) do
-        imgui.SetCursorPos(ImVec2(SB_X + 10, navY + (i - 1) * rowH))
+        imgui.SetCursorPos(ImVec2(0, (i - 1) * rowH))
         imgui.InvisibleButton("##nav" .. i, ImVec2(SB_W - 20, rowH))
         local hovered = imgui.IsItemHovered()
         if imgui.IsItemClicked() then State.tab = i end
@@ -3870,10 +5950,38 @@ local function renderSidebar(winPos)
         if (i == TAB_FISH and bot.on) or (i == TAB_TRUCK and truck.enabled)
             or (i == TAB_TRAIN and trainbot.enabled) or (i == TAB_OHOTA and Ohota.enabled)
             or (i == TAB_SVALKA and svalka.active[0]) or (i == TAB_CASE and caseCatcher.enabled[0]) or (i == TAB_SCHOOL and shkola.enabled[0])
-            or (i == TAB_SIM and ezsim.enabled) or (i == TAB_MET and metsearch.enabled) then
+            or (i == TAB_SIM and ezsim.enabled) or (i == TAB_MET and metsearch.enabled)
+            or (i == TAB_UGON and ugon.armed) or (i == TAB_CARS and RadmirCars.whActive()) then
             dl:AddCircleFilled(ImVec2(x2 - 14, y1 + rowH * 0.5), 3.5 + 0.8 * math_sin(now() * 4), u32(P.success), 12)
         end
     end
+
+    local sy, smax = imgui.GetScrollY(), imgui.GetScrollMaxY()
+    -- при смене вкладки (например, с главной) прокручиваем список к активной
+    if State.navTab ~= State.tab then
+        State.navTab = State.tab
+        local ty = (State.tab - 1) * rowH
+        if ty < sy then imgui.SetScrollY(ty)
+        elseif ty + rowH > sy + navAvail then imgui.SetScrollY(ty + rowH - navAvail) end
+    end
+    if smax > 0 then
+        local fw = SB_W - 20
+        -- затухание краёв, если есть что листать
+        if sy > 1 then
+            dl:AddRectFilledMultiColor(ImVec2(cwp.x, cwp.y), ImVec2(cwp.x + fw, cwp.y + 18),
+                u32(P.card, 0.95), u32(P.card, 0.95), u32(P.card, 0), u32(P.card, 0))
+        end
+        if sy < smax - 1 then
+            dl:AddRectFilledMultiColor(ImVec2(cwp.x, cwp.y + navAvail - 18), ImVec2(cwp.x + fw, cwp.y + navAvail),
+                u32(P.card, 0), u32(P.card, 0), u32(P.card, 0.95), u32(P.card, 0.95))
+        end
+        -- тонкий ползунок
+        local thumbH = math.max(20, navAvail * navAvail / (navAvail + smax))
+        local thumbY = cwp.y + (navAvail - thumbH) * (sy / smax)
+        dl:AddRectFilled(ImVec2(cwp.x + fw - 3, thumbY), ImVec2(cwp.x + fw - 1, thumbY + thumbH), u32(P.muted, 0.45), 1)
+    end
+    end
+    imgui.EndChild()
 
     -- ���� ���������� ������� ������� (������ �� ����)
     local running = runningModule()
@@ -3898,7 +6006,9 @@ local function renderSidebar(winPos)
         info = ru("Выберите модуль")
     end
     if shown == "school" then info = ru("Автотанцы") end
+    if shown == "cars" then info = RadmirCars.infoText() end
     if shown == "sim" then info = ru("Перебор номеров") end
+    if shown == "ugon" then info = ru("Ждём код Hacking") end
     if shown == "met" then info = ru("Поиск кладов") end
     if shown == "train" then info = ru("Автопилот машиниста") end
     if shown == "hunt" then info = "\204\238\228\243\235\252 \238\245\238\242\251" end
@@ -3919,10 +6029,14 @@ local function renderSidebar(winPos)
         elseif running == "train" then toggleTrain()
         elseif running == "hunt" then toggleOhota()
         elseif running == "svalka" then svalka.toggle()
+        elseif running == "ugon" then ugon.disarm()
+        elseif cur == "ugon" and not running then ugon.arm()
+        elseif running == "cars" then RadmirCars.setWh(false)
         elseif cur == "truck" then startTrucking()
         elseif cur == "train" then toggleTrain()
         elseif cur == "hunt" then toggleOhota()
         elseif cur == "svalka" then svalka.toggle()
+        elseif cur == "cars" then RadmirCars.setWh(true)
         else startBot() end
     end
     text(dl, bx + 14, by + 126, u32(P.dim), u8(keyNames[S.menuKey[0] + 1] .. ru(" — открыть меню")), Fonts.smallBold)
@@ -4020,6 +6134,10 @@ local function renderMain()
         ezsim.render(w)
     elseif State.tab == TAB_MET then
         metsearch.render(w)
+    elseif State.tab == TAB_UGON then
+        ugon.render(w)
+    elseif State.tab == TAB_CARS then
+        RadmirCars.render(w)
     else
         renderTrain(w)
     end
@@ -4469,14 +6587,16 @@ function main()
     end)
     sampRegisterChatCommand("school", shkola.toggle)
     sampRegisterChatCommand("ezsim", ezsim.toggle)
+    sampRegisterChatCommand("ugon", ugon.arm)
     sampRegisterChatCommand("met", metsearch.toggle)
     sampRegisterChatCommand("metp", metsearch.addPoint)
     sampRegisterChatCommand("metclear", metsearch.clear)
     sampRegisterChatCommand("metdebug", metsearch.toggleDebug)
+    RadmirCars.init()
     if svalka.settings.cmd ~= "" then sampRegisterChatCommand(svalka.settings.cmd, svalka.showPage) end
     if svalka.settings.cmdact ~= "" then sampRegisterChatCommand(svalka.settings.cmdact, svalka.toggle) end
 
-    sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. ru("Hub запущен 5.2.6 . Меню: ") .. keyNames[S.menuKey[0] + 1] .. ru(" или /sfradmira"), -1)
+    sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. ru("Hub запущен 6.0.0 . Меню: ") .. keyNames[S.menuKey[0] + 1] .. ru(" или /sfradmira"), -1)
     if not svalka.loaded then
         sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. (svalka.error or ru("Список Svalka недоступен")), -1)
     end
@@ -4534,6 +6654,7 @@ function main()
             svalka.saveConfig()
         end
 
+        RadmirCars.update()
         caseCatcher.update()
         ezsim.update()
 
@@ -4559,5 +6680,6 @@ function onScriptTerminate(scr, quitGame)
         if dirty then save_config() end
         if ohotaDirty then saveOhotaConfig() end
         if svalka.saveTime then svalka.saveConfig() end
+        if RadmirCars then RadmirCars.shutdown() end
     end
 end
