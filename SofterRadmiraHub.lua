@@ -1,7 +1,7 @@
 script_name("SofterRadmira Hub")
 script_description("SofterRadmira Hub: fishing, trucking, train, hunting, Svalka, and metal detector")
 script_author("SofterRadmira")
-script_version("6.0.0")
+script_version("6.1")
 
 local imgui    = require("mimgui")
 local encoding = require("encoding")
@@ -327,7 +327,7 @@ local ImVec2 = imgui.ImVec2
 local ImVec4 = imgui.ImVec4
 local Cond   = imgui.Cond
 
-local VERSION  = "6.0.0"
+local VERSION  = "6.1"
 local INI_NAME = "SofterRadmiraFish_red.ini"
 
 --================= =================--
@@ -354,6 +354,7 @@ local DEFAULTS = {
     TelegramAdmin = true,
     MetFound = 93, MetSearchTime = 90, MetHold = 1.3,
     UgonDelay = 100,
+    MotoInterval = 100,
 }
 
 local config = inicfg.load({ Settings = DEFAULTS }, INI_NAME)
@@ -491,6 +492,7 @@ local S = {
     metTime = imgui.new.int(tonumber(cs.MetSearchTime) or 90),
     metHold = imgui.new.float(tonumber(cs.MetHold) or 1.3),
     ugonDelay = imgui.new.int(tonumber(cs.UgonDelay) or 100),
+    motoInterval = imgui.new.int(tonumber(cs.MotoInterval) or 100),
 }
 
 local dirty, lastSave = false, 0
@@ -521,6 +523,7 @@ local function save_config()
     cs.TelegramAdmin = S.telegramAdmin[0]
     cs.MetFound, cs.MetSearchTime, cs.MetHold = S.metFound[0], S.metTime[0], S.metHold[0]
     cs.UgonDelay = S.ugonDelay[0]
+    cs.MotoInterval = S.motoInterval[0]
     inicfg.save(config, INI_NAME)
     dirty = false
     lastSave = os.clock()
@@ -1864,11 +1867,12 @@ end
 function onReceivePacket(id, bs)
     if S.telegram then S.telegram.onDisconnectPacket(id) end
     if id ~= 215 then return end
+    if caseCatcher then
+        local okCase, errCase = pcall(caseCatcher.onPacket, id, bs)
+        if not okCase then print("[Case] onPacket error: " .. tostring(errCase)) end
+    end
     ohotaOnPacket(bs)
     trainbot.onPacket(id, bs)
-    if caseCatcher then
-        caseCatcher.onPacket(id, bs)
-    end
     if shkola then shkola.onPacket(id, bs) end
     if ezsim then ezsim.onPacket(id, bs) end
     if ugon then ugon.onPacket(id, bs) end
@@ -1989,6 +1993,14 @@ local function drawNavIcon(dl, kind, cx, cy, col)
         dl:AddLine(ImVec2(cx + 3, cy - 8), ImVec2(cx + 5, cy - 5), c, 1.5)
         dl:AddLine(ImVec2(cx + 5, cy - 5), ImVec2(cx + 5, cy - 1), c, 1.5)
         dl:AddCircleFilled(ImVec2(cx, cy + 4), 1.7, c, 8)
+    elseif kind == 17 then -- мотоцикл (Moto Catcher)
+        dl:AddCircle(ImVec2(cx - 7, cy + 4), 3.6, c, 14, 1.5)
+        dl:AddCircle(ImVec2(cx + 7, cy + 4), 3.6, c, 14, 1.5)
+        dl:AddLine(ImVec2(cx - 7, cy + 4), ImVec2(cx - 1, cy - 2), c, 1.5)
+        dl:AddLine(ImVec2(cx - 1, cy - 2), ImVec2(cx + 4, cy - 2), c, 1.5)
+        dl:AddLine(ImVec2(cx + 4, cy - 2), ImVec2(cx + 7, cy + 4), c, 1.5)
+        dl:AddLine(ImVec2(cx + 4, cy - 2), ImVec2(cx + 3, cy - 6), c, 1.5)
+        dl:AddLine(ImVec2(cx + 3, cy - 6), ImVec2(cx + 6, cy - 6), c, 1.5)
     elseif kind == 14 then -- шестерёнка (настройки)
         dl:AddCircle(ImVec2(cx, cy), 6, c, 18, 1.5)
         dl:AddCircleFilled(ImVec2(cx, cy), 2, c, 8)
@@ -2216,12 +2228,13 @@ local SB_X, SB_W = 10, 188
 local CONTENT_X = 214
 local TOP_H = 64
 
-local TAB_HOME, TAB_FISH, TAB_TRUCK, TAB_TRAIN, TAB_OHOTA, TAB_SVALKA, TAB_CASE, TAB_LOOK, TAB_SET = 1, 2, 3, 4, 5, 6, 7, 13, 14
+local TAB_HOME, TAB_FISH, TAB_TRUCK, TAB_TRAIN, TAB_OHOTA, TAB_SVALKA, TAB_CASE, TAB_LOOK, TAB_SET = 1, 2, 3, 4, 5, 6, 7, 14, 15
 TAB_SCHOOL = 8
 TAB_SIM = 9
 TAB_MET = 10
 TAB_CARS = 11
 TAB_UGON = 12
+TAB_MOTO = 13
 
 local Tabs = {
     { ru("Главная"), ru("Обзор модулей и управление"), 1 },
@@ -2242,6 +2255,7 @@ table.insert(Tabs, 9, { ru("SIM-карта"), ru("Перебор номеров 
 table.insert(Tabs, 10, { ru("Металлопоиск"), ru("Автопоиск и раскопка кладов"), 4 })
 table.insert(Tabs, 11, { ru("Каталог авто"), ru("Иконки, ID и WH машин в мире"), 15 })
 table.insert(Tabs, 12, { ru("Автоугон"), ru("Автоввод кода взлома авто"), 16 })
+table.insert(Tabs, 13, { ru("Мото"), ru("Автоотправка пакетов Moto Catcher"), 17 })
 Tabs[TAB_TRAIN][3] = 11
 Tabs[TAB_OHOTA][3] = 10
 Tabs[TAB_SVALKA][3] = 12
@@ -2367,6 +2381,7 @@ end
 
 function caseCatcher.onPacket(id, bs)
     if id ~= 215 then return end
+    local startOffset = raknetBitStreamGetReadOffset(bs)
     raknetBitStreamResetReadPointer(bs)
     raknetBitStreamReadInt8(bs)
     local rpcId = raknetBitStreamReadInt16(bs)
@@ -2394,7 +2409,7 @@ function caseCatcher.onPacket(id, bs)
             end
         end
     end
-    raknetBitStreamResetReadPointer(bs)
+    raknetBitStreamSetReadOffset(bs, startOffset)
 end
 
 --================= Школа (автотанцы) =================--
@@ -2749,6 +2764,68 @@ function ugon.render(w)
         { title = ru("Последний код"), desc = ugon.last ~= "" and ugon.last or "-" },
         { title = ru("Отправок кода"), desc = tostring(ugon.sent) },
         { title = ru("Как пользоваться"), desc = ru("Включите ожидание (или /ugon), затем начните взлом авто") },
+    })
+end
+
+--================= Moto Catcher =================--
+-- Глобальная таблица (как ugon): в основном чанке почти исчерпан лимит локальных переменных.
+moto = { enabled = false, timer = 0, sent = 0 }
+
+moto.packet1 = {215, 2, 0, 0, 0, 0, 0, 20, 0, 0, 0, 79, 110, 80, 108, 97, 121, 101, 114, 83, 104, 111, 119, 114, 111, 111, 109, 77, 101, 110, 117, 6, 0, 0, 0, 100, 1, 0, 0, 0, 100, 16, 0, 0, 0, 100, 30, 59, 0, 0}
+moto.packet2 = {215, 2, 0, 0, 0, 0, 0, 20, 0, 0, 0, 79, 110, 80, 108, 97, 121, 101, 114, 83, 104, 111, 119, 114, 111, 111, 109, 77, 101, 110, 117, 6, 0, 0, 0, 100, 6, 0, 0, 0, 100, 16, 0, 0, 0, 100, 30, 59, 0, 0}
+
+function moto.chat(str)
+    sampAddChatMessage(str, -1)
+end
+
+function moto.sendPacket(data)
+    local bs = raknetNewBitStream()
+    for i = 1, #data do raknetBitStreamWriteInt8(bs, data[i]) end
+    raknetSendBitStream(bs)
+    raknetDeleteBitStream(bs)
+end
+
+function moto.set(state)
+    moto.enabled = state and true or false
+    moto.timer = 0
+    moto.chat("{8899D0}[MotoCatcher] {FFFFFF}" .. (moto.enabled and ru("Активировано") or ru("Выключено")))
+end
+
+function moto.toggle()
+    moto.set(not moto.enabled)
+end
+
+function moto.update()
+    if not moto.enabled then return end
+    local t = getGameTimer()
+    if t - moto.timer >= math.max(0, tonumber(S.motoInterval[0]) or 100) then
+        moto.timer = t
+        moto.sendPacket(moto.packet1)
+        moto.sendPacket(moto.packet2)
+        moto.sent = moto.sent + 1
+    end
+end
+
+function moto.render(w)
+    Ui.group(nil, {
+        { kind = "custom", h = 70, title = ru("Moto Catcher"),
+          desc = moto.enabled and ru("Пакеты отправляются") or ru("Выключен"), draw = function(x, y, wd, h)
+            imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 140, y + (h - 34) * 0.5))
+            if Ui.button("moto_toggle", moto.enabled and ru("Остановить") or ru("Запустить"), 140, 34,
+                moto.enabled and "danger" or "accent") then
+                moto.toggle()
+            end
+        end },
+    })
+
+    Ui.group(ru("Настройки"), {
+        { kind = "slider", id = "moto_interval", title = ru("Интервал отправки"), desc = ru("Пауза между отправками пары пакетов"),
+          ptr = S.motoInterval, mn = 0, mx = 1000, fmt = "%d " .. ru("мс") },
+    })
+
+    Ui.group(ru("Статистика"), {
+        { title = ru("Отправок пар пакетов"), desc = tostring(moto.sent) },
+        { title = ru("Как пользоваться"), desc = ru("Включите модуль (или команда /moto) и откройте меню автосалона") },
     })
 end
 
@@ -5178,7 +5255,7 @@ int FindClose(void* hFindFile);
 end)()
 
 local function runningModule()
-    if bot.on then return "fish" elseif truck.enabled then return "truck" elseif trainbot.enabled then return "train" elseif Ohota.enabled then return "hunt" elseif svalka.active[0] then return "svalka" elseif caseCatcher.enabled[0] then return "case" elseif shkola.enabled[0] then return "school" elseif ezsim.enabled then return "sim" elseif metsearch.enabled then return "met" elseif ugon.armed then return "ugon" elseif RadmirCars.whActive() then return "cars" end
+    if bot.on then return "fish" elseif truck.enabled then return "truck" elseif trainbot.enabled then return "train" elseif Ohota.enabled then return "hunt" elseif svalka.active[0] then return "svalka" elseif caseCatcher.enabled[0] then return "case" elseif shkola.enabled[0] then return "school" elseif ezsim.enabled then return "sim" elseif metsearch.enabled then return "met" elseif ugon.armed then return "ugon" elseif moto.enabled then return "moto" elseif RadmirCars.whActive() then return "cars" end
     return nil
 end
 
@@ -5193,6 +5270,7 @@ local function currentModule()
     if State.tab == TAB_MET then return "met" end
     if State.tab == TAB_CARS then return "cars" end
     if State.tab == TAB_UGON then return "ugon" end
+    if State.tab == TAB_MOTO then return "moto" end
     return "fish"
 end
 
@@ -5208,6 +5286,7 @@ local MODULE_NAMES = {
     met = ru("Металлоискатель"),
     cars = ru("Каталог авто"),
     ugon = ru("Автоугон"),
+    moto = ru("Moto Catcher"),
 }
 
 local function resetSettings()
@@ -5235,6 +5314,7 @@ local function resetSettings()
     S.telegramAdmin[0] = DEFAULTS.TelegramAdmin
     S.metFound[0], S.metTime[0], S.metHold[0] = DEFAULTS.MetFound, DEFAULTS.MetSearchTime, DEFAULTS.MetHold
     S.ugonDelay[0] = DEFAULTS.UgonDelay
+    S.motoInterval[0] = DEFAULTS.MotoInterval
     update_accent()
     save_config()
     Notifications.push("info", ru("Настройки"), ru("Настройки сброшены"))
@@ -5292,6 +5372,10 @@ local function renderHome(w)
     Ui.moduleCard("m_ugon", ru("Автоугон"), ru("Автоввод кода взлома авто"), 16, ugon.armed,
         ugon.armed and ru("Ожидание пакета Hacking...") or (ugon.last ~= "" and (ru("Последний код: ") .. ugon.last) or ru("Ожидает запуска")), w,
         ugon.toggle, function() State.tab = TAB_UGON end)
+
+    Ui.moduleCard("m_moto", ru("Moto Catcher"), ru("Автоотправка пакетов Moto Catcher"), 17, moto.enabled,
+        moto.enabled and (ru("Отправок: ") .. moto.sent) or ru("Ожидает запуска"), w,
+        moto.toggle, function() State.tab = TAB_MOTO end)
 
     Ui.moduleCard("m_cars", ru("Каталог авто"), ru("Иконки, ID и WH машин в мире"), 15, RadmirCars.whActive(),
         RadmirCars.statusText(), w,
@@ -5961,7 +6045,7 @@ local function renderSidebar(winPos)
             or (i == TAB_TRAIN and trainbot.enabled) or (i == TAB_OHOTA and Ohota.enabled)
             or (i == TAB_SVALKA and svalka.active[0]) or (i == TAB_CASE and caseCatcher.enabled[0]) or (i == TAB_SCHOOL and shkola.enabled[0])
             or (i == TAB_SIM and ezsim.enabled) or (i == TAB_MET and metsearch.enabled)
-            or (i == TAB_UGON and ugon.armed) or (i == TAB_CARS and RadmirCars.whActive()) then
+            or (i == TAB_UGON and ugon.armed) or (i == TAB_MOTO and moto.enabled) or (i == TAB_CARS and RadmirCars.whActive()) then
             dl:AddCircleFilled(ImVec2(x2 - 14, y1 + rowH * 0.5), 3.5 + 0.8 * math_sin(now() * 4), u32(P.success), 12)
         end
     end
@@ -6019,6 +6103,7 @@ local function renderSidebar(winPos)
     if shown == "cars" then info = RadmirCars.infoText() end
     if shown == "sim" then info = ru("Перебор номеров") end
     if shown == "ugon" then info = ru("Ждём код Hacking") end
+    if shown == "moto" then info = ru("Отправка пакетов") end
     if shown == "met" then info = ru("Поиск кладов") end
     if shown == "train" then info = ru("Автопилот машиниста") end
     if shown == "hunt" then info = "\204\238\228\243\235\252 \238\245\238\242\251" end
@@ -6041,6 +6126,8 @@ local function renderSidebar(winPos)
         elseif running == "svalka" then svalka.toggle()
         elseif running == "ugon" then ugon.disarm()
         elseif cur == "ugon" and not running then ugon.arm()
+        elseif running == "moto" then moto.set(false)
+        elseif cur == "moto" and not running then moto.set(true)
         elseif running == "cars" then RadmirCars.setWh(false)
         elseif cur == "truck" then startTrucking()
         elseif cur == "train" then toggleTrain()
@@ -6146,6 +6233,8 @@ local function renderMain()
         metsearch.render(w)
     elseif State.tab == TAB_UGON then
         ugon.render(w)
+    elseif State.tab == TAB_MOTO then
+        moto.render(w)
     elseif State.tab == TAB_CARS then
         RadmirCars.render(w)
     else
@@ -6598,6 +6687,7 @@ function main()
     sampRegisterChatCommand("school", shkola.toggle)
     sampRegisterChatCommand("ezsim", ezsim.toggle)
     sampRegisterChatCommand("ugon", ugon.arm)
+    sampRegisterChatCommand("moto", moto.toggle)
     sampRegisterChatCommand("met", metsearch.toggle)
     sampRegisterChatCommand("metp", metsearch.addPoint)
     sampRegisterChatCommand("metclear", metsearch.clear)
@@ -6606,7 +6696,7 @@ function main()
     if svalka.settings.cmd ~= "" then sampRegisterChatCommand(svalka.settings.cmd, svalka.showPage) end
     if svalka.settings.cmdact ~= "" then sampRegisterChatCommand(svalka.settings.cmdact, svalka.toggle) end
 
-    sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. ru("Hub запущен 6.0.0 . Меню: ") .. keyNames[S.menuKey[0] + 1] .. ru(" или /sfradmira"), -1)
+    sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. ru("Hub запущен 6.1 . Меню: ") .. keyNames[S.menuKey[0] + 1] .. ru(" или /sfradmira"), -1)
     if not svalka.loaded then
         sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. (svalka.error or ru("Список Svalka недоступен")), -1)
     end
@@ -6667,6 +6757,7 @@ function main()
         RadmirCars.update()
         caseCatcher.update()
         ezsim.update()
+        moto.update()
 
         if hotkeyAvailable() and isKeyDown(vkeys.VK_CONTROL) and wasKeyPressed(vkeys.VK_B) then
             State.tab = TAB_SVALKA
@@ -6686,6 +6777,7 @@ function onScriptTerminate(scr, quitGame)
         Ohota.enabled = false
         if shkola then shkola.enabled[0] = false end
         if ezsim then ezsim.enabled = false end
+        if moto then moto.enabled = false end
         if metsearch then metsearch.enabled = false; metsearch.stopWalk() end
         if dirty then save_config() end
         if ohotaDirty then saveOhotaConfig() end
