@@ -1,7 +1,7 @@
 script_name("SofterRadmira Hub")
 script_description("SofterRadmira Hub: fishing, trucking, train, hunting, Svalka, and metal detector")
 script_author("SofterRadmira")
-script_version("6.1")
+script_version("6.2")
 
 local imgui    = require("mimgui")
 local encoding = require("encoding")
@@ -71,7 +71,6 @@ local HEAD_BONE_ID = 8
 local OHOTA_DEG_TO_RAD = 0.017453292
 local OHOTA_PI = 3.14159265
 local animalLastState, deadAnimals, collectedDeadAnimals = {}, {}, {}
-local animalPickupFinished = false
 
 local getBonePosition = ffi.cast("int (__thiscall*)(void*, float*, int, bool)", BONE_POSITION_ADDRESS)
 local function getBodyPartCoordinates(id, handle)
@@ -178,156 +177,206 @@ int __stdcall MoveFileExA(const char* existing, const char* new, unsigned long f
 ]]
 
 local svalka = {
-    configPath = getWorkingDirectory() .. "\\config\\svalka_items.json",
     active = imgui.new.bool(false),
-    thickness = imgui.new.int(1),
-    textColor = imgui.new.int(1),
-    lineColor = imgui.new.int(1),
-    settings = { cmd = "svalka", cmdact = "activ.svalka", colortr = 2, colortx = 2, sizetr = 1 },
-    whobjects = {},
-    items = {},
-    itemsByModel = {},
-    loaded = false,
-    error = nil,
+    iniName = "softerradmiraSvalka.ini",
+    command = "softerradmiraSvalka",
+    page = 1,
     font = renderCreateFont("Arial", 11, 5),
-    colors = {
-        u8(ru("Красный")), u8(ru("Оранжевый")), u8(ru("Жёлтый")), u8(ru("Голубой")),
-        u8(ru("Синий")), u8(ru("Фиолетовый")), u8(ru("Зелёный")), u8(ru("Светло-зелёный")),
-    },
     drawColors = {
         4294641158, 4294670598, 4294441734, 4278640123,
         4278590715, 4287563515, 4278647573, 4281726305,
     },
-    base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
-    base64Lookup = {},
+    colorNames = {
+        "Красный", "Оранжевый", "Желтый", "Голубой",
+        "Синий", "Фиолетовый", "Зеленый", "Мятно-Зеленый",
+    },
+    items = {},
+    itemsByModel = {},
 }
-for i = 1, #svalka.base64Alphabet do
-    svalka.base64Lookup[svalka.base64Alphabet:byte(i)] = i - 1
-end
-svalka.decodeBase64 = function(data)
-    local output = {}
-    for i = 1, #data, 4 do
-        local a = svalka.base64Lookup[data:byte(i)]
-        local b = svalka.base64Lookup[data:byte(i + 1)]
-        local cByte, dByte = data:byte(i + 2), data:byte(i + 3)
-        local c = svalka.base64Lookup[cByte]
-        local d = svalka.base64Lookup[dByte]
-        if a == nil or b == nil then break end
-        local first = a * 4 + math_floor(b / 16)
-        if cByte == nil or cByte == 61 then
-            output[#output + 1] = string.char(first)
-            break
+
+-- Предмет: { "ключ_в_ini", "Название", ID_модели, [доп. ID], label = "подпись на экране" }
+-- Чтобы добавить предмет, допишите строку в нужную группу: меню, ini и ВХ подхватят его сами.
+svalka.pages = {
+    { name = "Техника", groups = {
+        { title = "Целая техника", column = 1, items = {
+            { "tsm", "Телефон Samsung", 10709 },
+            { "tonok", "Телефон Nokia 3310", 10707 },
+            { "sothp", "Телефон Nokia", 10708 },
+            { "tiph", "Телефон iPhone", 10710 },
+            { "nout", "Ноутбук", 10505 },
+            { "nouappl", "Ноутбук Apple", 10723 },
+            { "sysblock", "Системный блок", 10715 },
+            { "gitoskut", "Гироскутер", 13930 },
+            { "sputnik", "Спутник", 13922 },
+            { "telek", "Телевизор", 10508 },
+        } },
+        { title = "Сломанная техника / запчасти", column = 2, items = {
+            { "siph", "Сломанный iPhone", 10826 },
+            { "sltelik", "Сломанный Телевизор", 10509, label = "Сломанный телевизор" },
+            { "zapcknoutu", "Запчасти к ноутбуку", 10828 },
+            { "zapiph", "Запчасти к iPhone", 10827 },
+        } },
+    } },
+    { name = "Запчасти", groups = {
+        { title = "Детали и агрегаты", column = 1, items = {
+            { "akkum", "Аккумулятор", 10834 },
+            { "inst", "Инструменты", 10831 },
+            { "zapkrulamg", "Запчасти к рулю AMG", 13951 },
+            { "svarka", "Сварка", 10832 },
+            { "dvigalo", "Двигатель", 13949 },
+            { "lobglass", "Лобовое стекло", 13952 },
+            { "diski", "Колесо", 10833, 10722 },
+        } },
+        { title = "Сиденья", column = 2, items = {
+            { "gonsiden", "Гоночное сиденье", 10706 },
+            { "oldsiden", "Старое сиденье", 10704 },
+            { "blacksiden", "Черное сиденье", 634, 10705 },
+        } },
+        { title = "Рули", column = 2, items = {
+            { "oldrulamg", "Старый руль AMG", 13950 },
+            { "rulmersamg", "Руль Mercedes AMG", 10718 },
+            { "rulnissgtr", "Руль Nissan GTR", 10719 },
+            { "rultaz", "Руль TAZ 2101", 10717 },
+        } },
+    } },
+    { name = "Монеты и модели", groups = {
+        { title = "Золотые монеты", column = 1, items = {
+            { "gdrub", "Золотой Рубль", 10711, label = "Золотой рубль" },
+            { "gdtworub", "Золотые Два Рубля", 10712, label = "Золотые два рубля" },
+            { "gdcherv", "Золотой Червонец", 10713, label = "Золотой червонец" },
+            { "gdpatdes", "Золотые Пятьдесят", 10714, label = "Золотые пятьдесят" },
+        } },
+        { title = "Модели автомобилей", column = 2, items = {
+            { "modvolg", "Модель Волга", 13927, label = "Модель \"Волга\"" },
+            { "modrafik", "Модель РАФ-2203", 13929 },
+            { "vazik", "Модель ВАЗ-2109", 13928 },
+        } },
+    } },
+    { name = "Разное / Мусор", groups = {
+        { title = "Кристаллы и полезный лут", column = 1, items = {
+            { "zcrist", "Зеленый кристалл", 13925 },
+            { "scrist", "Синий кристалл", 13926 },
+            { "fcrist", "Фиолетовый кристалл", 13924 },
+            { "rcrist", "Красный кристалл", 13923 },
+            { "trapka", "Тряпка", 10816 },
+            { "ximia", "Химия", 13948 },
+            { "shpric", "Шприц", 10819 },
+            { "butalka", "Бутылка", 10818 },
+            { "ahikspatr", "Ящик с патронами", 10702 },
+            { "otmach", "Отмычка", 10716 },
+            { "metall", "Металл", 1044 },
+            { "glushak", "Глушитель", 10825 },
+        } },
+        { title = "Сейфы, станки и ключи", column = 2, items = {
+            { "crackbank", "Сломанный банкомат", 10703 },
+            { "stanok", "Станок", 10721 },
+            { "ceif", "Старый сейф", 10720 },
+            { "key", "КЛЮЧИ", 15411 },
+        } },
+    } },
+    { name = "Новые предметы", groups = {
+        { title = "Антиквариат", column = 1, items = {
+            { "n_binokl", "Бинокль", 13931 },
+            { "n_teleskop", "Телескоп", 13932 },
+            { "n_comspider", "Комиксы (Spider Man)", 13933 },
+            { "n_comninja", "Комиксы (Ninja)", 13934 },
+            { "n_combakugan", "Комиксы (Bakugan)", 13935 },
+            { "n_klavrgb", "Клавиатура RGB", 13936 },
+            { "n_klav", "Клавиатура", 13937 },
+            { "n_shahmaty", "Шахматы", 13938 },
+            { "n_zontskl", "Складной зонтик", 13939 },
+            { "n_zont", "Зонтик", 13940 },
+            { "n_piramidka", "Пирамидка", 13941 },
+            { "n_samokat", "Самокат", 13942 },
+            { "n_prishelec", "Фигурка пришельца", 13943 },
+            { "n_poni", "Фигурка пони", 13944 },
+            { "n_psp", "PSP", 13945 },
+            { "n_console", "Игровая консоль", 16196 },
+            { "n_vinil", "Виниловая пластинка", 16197 },
+        } },
+        { title = "Сломанное и запчасти", column = 2, items = {
+            { "n_slproig", "Сломанный проигрыватель", 16198 },
+            { "n_zapproig", "Запчасти проигрывателя", 16199 },
+            { "n_slsabv", "Сломанный сабвуфер", 16200 },
+            { "n_zapsabv", "Запчасти сабвуфера", 16201 },
+            { "n_slmetdet", "Сломанный металлоискатель", 16202 },
+            { "n_zapmetdet", "Запчасти металлоискателя", 16203 },
+            { "n_polotno", "Полотно для лопаты", 16204 },
+            { "n_cherenok", "Черенок для лопаты", 16205 },
+            { "n_sldiag", "Сломанный аппарат диагн-ки", 16206 },
+            { "n_zapdiag", "Запчасти аппарата диагн-ки", 16207 },
+        } },
+        { title = "Часы, одежда, прочее", column = 2, items = {
+            { "n_chkorpus", "Корпус наручных часов", 16208 },
+            { "n_chremesh", "Ремешок наручных часов", 16209 },
+            { "n_chmech", "Механизм наручных часов", 16210 },
+            { "n_chsteklo", "Стекло наручных часов", 16211 },
+            { "n_meshok", "Мешочек для драгоценностей", 16212 },
+            { "n_futbolka", "Футболка", 16213 },
+            { "n_krossovki", "Кроссовки", 16214 },
+            { "n_jeans", "Джинсы", 16215 },
+        } },
+    } },
+}
+
+do
+    local defaults = { whobjects = {}, settings = { colortr = 0, sizetr = 1, colortx = 0 } }
+    for _, page in ipairs(svalka.pages) do
+        for _, group in ipairs(page.groups) do
+            for _, item in ipairs(group.items) do
+                defaults.whobjects[item[1]] = false
+            end
         end
-        if c == nil then break end
-        local second = (b % 16) * 16 + math_floor(c / 4)
-        if dByte == nil or dByte == 61 then
-            output[#output + 1] = string.char(first, second)
-            break
+    end
+
+    -- тот же ini, что и у VoltSvalka: ранее выбранные предметы сохраняются
+    svalka.cfg = inicfg.load(defaults, svalka.iniName)
+    if not doesFileExist(getWorkingDirectory() .. "\\config\\" .. svalka.iniName) then
+        inicfg.save(svalka.cfg, svalka.iniName)
+    end
+
+    for _, page in ipairs(svalka.pages) do
+        for _, group in ipairs(page.groups) do
+            for _, item in ipairs(group.items) do
+                item.key, item.name = item[1], item[2]
+                item.checkbox = item.name .. "##svalka_" .. item.key
+                item.label = ru(item.label or item.name)
+                item.enabled = imgui.new.bool(svalka.cfg.whobjects[item.key] and true or false)
+                svalka.items[#svalka.items + 1] = item
+                for i = 3, #item do svalka.itemsByModel[item[i]] = item end
+            end
         end
-        if d == nil then break end
-        output[#output + 1] = string.char(first, second, (c % 4) * 64 + d)
     end
-    return table.concat(output)
+
+    local settings = svalka.cfg.settings
+    svalka.thickness = imgui.new.int(tonumber(settings.sizetr) or 1)
+    svalka.lineColor = imgui.new.int(tonumber(settings.colortr) or 0)
+    svalka.textColor = imgui.new.int(tonumber(settings.colortx) or 0)
 end
-svalka.colorsConst = imgui.new["const char*"][#svalka.colors](svalka.colors)
-
-svalka.loadConfig = function()
-    local file = io.open(svalka.configPath, "rb")
-    if not file then
-        svalka.error = ru("Не найден файл config\\svalka_items.json")
-        return false
-    end
-    local contents = file:read("*a")
-    file:close()
-    local ok, data = pcall(decodeJson, contents)
-    if not ok or type(data) ~= "table" or type(data.items) ~= "table" then
-        svalka.error = ru("Не удалось прочитать список предметов Svalka")
-        return false
-    end
-
-    if type(data.settings) == "table" then
-        for key, value in pairs(data.settings) do svalka.settings[key] = value end
-    end
-    if type(data.whobjects) == "table" then
-        for key, value in pairs(data.whobjects) do svalka.whobjects[key] = value end
-    end
-
-    for _, item in ipairs(data.items) do
-        if item.model_id == nil or type(item.item_name) ~= "string" then
-            svalka.error = ru("В списке Svalka есть запись без модели или названия")
-            return false
-        end
-        item.key = tostring(item.model_id)
-        item.checkbox_id = "##" .. item.key
-        item.render_name = u8:decode(item.item_name)
-        item.enabled = imgui.new.bool(svalka.whobjects[item.key] or false)
-        svalka.whobjects[item.key] = item.enabled[0]
-        svalka.items[#svalka.items + 1] = item
-        svalka.itemsByModel[item.model_id] = item
-    end
-
-    svalka.thickness[0] = tonumber(svalka.settings.sizetr) or 1
-    svalka.textColor[0] = tonumber(svalka.settings.colortx) or 1
-    svalka.lineColor[0] = tonumber(svalka.settings.colortr) or 1
-    svalka.loaded = true
-    return true
-end
-
-svalka.loadConfig()
-svalka.openCommand = imgui.new.char[56](svalka.settings.cmd)
-svalka.toggleCommand = imgui.new.char[56](svalka.settings.cmdact)
-
-svalka.requestSave = function()
-    svalka.saveTime = os.clock() + 1
-end
+svalka.colorsConst = imgui.new["const char*"][#svalka.colorNames](svalka.colorNames)
 
 svalka.saveConfig = function()
-    if not svalka.loaded then return false end
-    svalka.settings.sizetr = svalka.thickness[0]
-    svalka.settings.colortx = svalka.textColor[0]
-    svalka.settings.colortr = svalka.lineColor[0]
+    svalka.cfg.settings.sizetr = svalka.thickness[0]
+    svalka.cfg.settings.colortr = svalka.lineColor[0]
+    svalka.cfg.settings.colortx = svalka.textColor[0]
+    for _, item in ipairs(svalka.items) do svalka.cfg.whobjects[item.key] = item.enabled[0] end
+    if not inicfg.save(svalka.cfg, svalka.iniName) then
+        print("[SofterRadmira Hub] Failed to save " .. svalka.iniName)
+    end
+end
 
-    local file = io.open(svalka.configPath, "rb")
-    if not file then
-        print("[SofterRadmira Hub] Failed to open Svalka config: " .. svalka.configPath)
-        return false
+svalka.setItems = function(groups, state)
+    for _, group in ipairs(groups) do
+        for _, item in ipairs(group.items) do item.enabled[0] = state end
     end
-    local contents = file:read("*a")
-    file:close()
-    local itemsPos = contents:find('"items"', 1, true)
-    if not itemsPos then
-        print("[SofterRadmira Hub] Svalka config has no items list")
-        return false
-    end
-
-    local tmpPath = svalka.configPath .. ".tmp"
-    local tmp = io.open(tmpPath, "wb")
-    if not tmp then
-        print("[SofterRadmira Hub] Failed to write temporary Svalka config: " .. tmpPath)
-        return false
-    end
-    local written = tmp:write(string.format('{\r\n  "settings": %s,\r\n  "whobjects": %s,\r\n  ',
-        encodeJson(svalka.settings), encodeJson(svalka.whobjects)), contents:sub(itemsPos))
-    tmp:close()
-    if not written then
-        os.remove(tmpPath)
-        print("[SofterRadmira Hub] Failed to save Svalka settings")
-        return false
-    end
-    if ffi.C.MoveFileExA(tmpPath, svalka.configPath, 1) == 0 then
-        os.remove(tmpPath)
-        print("[SofterRadmira Hub] Failed to replace Svalka config")
-        return false
-    end
-    svalka.saveTime = nil
-    return true
+    svalka.saveConfig()
 end
 
 local ImVec2 = imgui.ImVec2
 local ImVec4 = imgui.ImVec4
 local Cond   = imgui.Cond
 
-local VERSION  = "6.1"
+local VERSION  = "6.2"
 local INI_NAME = "SofterRadmiraFish_red.ini"
 
 --================= =================--
@@ -354,7 +403,11 @@ local DEFAULTS = {
     TelegramAdmin = true,
     MetFound = 93, MetSearchTime = 90, MetHold = 1.3,
     UgonDelay = 100,
+    UgonPanel = true, UgonPanelSide = 0, UgonDiag = true,
     MotoInterval = 100,
+    Rainbow = false, RainbowSpeed = 3,
+    Particles = 0, Round = 12, Glow = 1.0, Surface = 0, Shimmer = false,
+    FontName = "Segoe UI", FontSize = 100,
 }
 
 local config = inicfg.load({ Settings = DEFAULTS }, INI_NAME)
@@ -379,6 +432,7 @@ local OHOTA_DEFAULTS = {
     Aim = false,
     AutoY = false,
     Clear = false,
+    BoarCorpse = 0,
 }
 local ohotaConfig = inicfg.load({ Ohota = OHOTA_DEFAULTS }, OHOTA_CONFIG_NAME)
 if not ohotaConfig or not ohotaConfig.Ohota then
@@ -493,6 +547,18 @@ local S = {
     metHold = imgui.new.float(tonumber(cs.MetHold) or 1.3),
     ugonDelay = imgui.new.int(tonumber(cs.UgonDelay) or 100),
     motoInterval = imgui.new.int(tonumber(cs.MotoInterval) or 100),
+    ugonPanel = imgui.new.bool(cs.UgonPanel),
+    ugonPanelSide = imgui.new.int(tonumber(cs.UgonPanelSide) or 0),
+    ugonDiag = imgui.new.bool(cs.UgonDiag),
+    rainbow = imgui.new.bool(cs.Rainbow),
+    rainbowSpeed = imgui.new.int(tonumber(cs.RainbowSpeed) or 3),
+    particles = imgui.new.int(tonumber(cs.Particles) or 0),
+    round = imgui.new.int(tonumber(cs.Round) or 12),
+    glow = imgui.new.float(tonumber(cs.Glow) or 1.0),
+    surface = imgui.new.int(tonumber(cs.Surface) or 0),
+    shimmer = imgui.new.bool(cs.Shimmer),
+    fontFamily = imgui.new.int(0),
+    fontSize = imgui.new.int(tonumber(cs.FontSize) or 100),
 }
 
 local dirty, lastSave = false, 0
@@ -523,7 +589,13 @@ local function save_config()
     cs.TelegramAdmin = S.telegramAdmin[0]
     cs.MetFound, cs.MetSearchTime, cs.MetHold = S.metFound[0], S.metTime[0], S.metHold[0]
     cs.UgonDelay = S.ugonDelay[0]
+    cs.UgonPanel, cs.UgonPanelSide, cs.UgonDiag = S.ugonPanel[0], S.ugonPanelSide[0], S.ugonDiag[0]
     cs.MotoInterval = S.motoInterval[0]
+    cs.Rainbow, cs.RainbowSpeed = S.rainbow[0], S.rainbowSpeed[0]
+    cs.Particles, cs.Round, cs.Glow = S.particles[0], S.round[0], S.glow[0]
+    cs.Surface, cs.Shimmer = S.surface[0], S.shimmer[0]
+    cs.FontSize = S.fontSize[0]
+    if S.fontName then cs.FontName = S.fontName end
     inicfg.save(config, INI_NAME)
     dirty = false
     lastSave = os.clock()
@@ -955,10 +1027,6 @@ end
 
 svalka.start = function()
     if svalka.active[0] then return end
-    if not svalka.loaded then
-        Notifications.push("info", ru("Свалка"), svalka.error or ru("Список предметов недоступен"))
-        return
-    end
     if bot.on then stopBot(ru("Остановлено для запуска Свалки")) end
     if truck.enabled then stopTrucking(true) end
     if trainbot.enabled then trainbot.stop() end
@@ -984,21 +1052,21 @@ svalka.toggle = function()
 end
 
 svalka.drawObjects = function()
-    for _, obj in pairs(getAllObjects()) do
-        if isObjectOnScreen(obj) then
-            local pX, pY, pZ = getCharCoordinates(playerPed)
-            local res, oX, oY, oZ = getObjectCoordinates(obj)
-            local soX, soY = convert3DCoordsToScreen(oX, oY, oZ)
-            local poX, poY = convert3DCoordsToScreen(pX, pY, pZ)
-            local item = svalka.itemsByModel[getObjectModel(obj)]
+    local pX, pY, pZ = getCharCoordinates(PLAYER_PED)
+    local poX, poY = convert3DCoordsToScreen(pX, pY, pZ)
+    local lineColor = svalka.drawColors[svalka.lineColor[0] + 1] or svalka.drawColors[1]
+    local textColor = svalka.drawColors[svalka.textColor[0] + 1] or svalka.drawColors[1]
 
-            if res and item and item.enabled[0]
-                and getDistanceBetweenCoords3d(oX, oY, oZ, pX, pY, pZ) > 1.2 then
-                local dist = math_floor(getDistanceBetweenCoords3d(oX, oY, oZ, pX, pY, pZ))
-                renderDrawLine(poX, poY, soX, soY, svalka.thickness[0],
-                    svalka.drawColors[svalka.lineColor[0] + 1])
-                renderFontDrawText(svalka.font, string.format("%s {FFFFFF}%dm.", item.render_name, dist),
-                    soX, soY, svalka.drawColors[svalka.textColor[0] + 1])
+    for _, obj in pairs(getAllObjects()) do
+        local item = svalka.itemsByModel[getObjectModel(obj)]
+        if item and item.enabled[0] and isObjectOnScreen(obj) then
+            local res, oX, oY, oZ = getObjectCoordinates(obj)
+            local dist = res and getDistanceBetweenCoords3d(oX, oY, oZ, pX, pY, pZ)
+            if dist and dist > 1.2 then
+                local soX, soY = convert3DCoordsToScreen(oX, oY, oZ)
+                renderDrawLine(poX, poY, soX, soY, svalka.thickness[0], lineColor)
+                renderFontDrawText(svalka.font, string.format("%s %dm.", item.label, math_floor(dist)),
+                    soX, soY, textColor)
             end
         end
     end
@@ -1502,6 +1570,10 @@ local function ohotaAnimalHealthInfo(info, health)
     return nearestInfo
 end
 
+local function ohotaIsDead(handle)
+    return isCharDead(handle) or getCharHealth(handle) <= 0
+end
+
 local function ohotaDistance3D(x1, y1, z1, x2, y2, z2)
     local dx, dy, dz = x1 - x2, y1 - y2, z1 - z2
     return math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -1513,64 +1585,94 @@ local function ohotaIsValidAimTarget(handle)
         and isCharOnScreen(handle)
 end
 
-local function ohotaUpdateDeadAnimals(chars)
-    for _, handle in pairs(chars) do
-        if handle ~= PLAYER_PED and doesCharExist(handle) then
-            local model = getCharModel(handle)
-            if animalInfo[model] then
-                if getCharHealth(handle) <= 0 then
-                    if not collectedDeadAnimals[handle] then
-                        local x, y, z = getCharCoordinates(handle)
-                        deadAnimals[handle] = { model = model, x = x, y = y, z = z }
-                    end
-                else
-                    collectedDeadAnimals[handle] = nil
-                    deadAnimals[handle] = nil
-                end
-            end
-        end
-    end
+-- Убитое животное: сервер удаляет персонажа и создаёт на его месте объект-тушу.
+-- Туша оленя известна (15970). Тушу кабана скрипт запоминает при первом убийстве.
+Ohota.corpseModels = { [15970] = 15555 }
+if ohotaConfig.Ohota.BoarCorpse > 0 then Ohota.corpseModels[ohotaConfig.Ohota.BoarCorpse] = 15556 end
+Ohota.seen, Ohota.vanished, Ohota.created = {}, {}, {}
+Ohota.MATCH_SECONDS, Ohota.MATCH_METERS = 3, 3
 
-    for handle in pairs(collectedDeadAnimals) do
-        if not doesCharExist(handle) then collectedDeadAnimals[handle] = nil end
-    end
-    for handle, state in pairs(deadAnimals) do
-        if doesCharExist(handle)
-            and (getCharModel(handle) ~= state.model or getCharHealth(handle) > 0) then
-            collectedDeadAnimals[handle] = nil
-            deadAnimals[handle] = nil
+function ev.onCreateObject(objectId, data)
+    -- интересны только объекты, появившиеся рядом с только что видимым животным
+    local x, y, z = data.position.x, data.position.y, data.position.z
+    for _, list in ipairs({ Ohota.seen, Ohota.vanished }) do
+        for _, animal in pairs(list) do
+            if ohotaDistance3D(x, y, z, animal.x, animal.y, animal.z) <= Ohota.MATCH_METERS then
+                Ohota.created[#Ohota.created + 1] = { model = data.modelId, x = x, y = y, z = z, time = os.clock() }
+                return
+            end
         end
     end
 end
 
-local function ohotaClearNearestDeadAnimal()
-    local playerX, playerY, playerZ = getCharCoordinates(PLAYER_PED)
-    local nearestHandle
-    local nearestDistance = ANIMAL_PICKUP_DISTANCE
-    for handle, state in pairs(deadAnimals) do
-        local distance = ohotaDistance3D(state.x, state.y, state.z, playerX, playerY, playerZ)
-        if distance <= nearestDistance then
-            nearestHandle = handle
-            nearestDistance = distance
+-- сопоставляет пропавших животных с появившимися объектами и запоминает модель туши
+Ohota.learnCorpses = function(chars)
+    local nowTime, seen = os.clock(), {}
+    for _, handle in pairs(chars) do
+        if handle ~= PLAYER_PED and doesCharExist(handle) and ohotaIsAnimal(handle) then
+            local x, y, z = getCharCoordinates(handle)
+            seen[handle] = { model = getCharModel(handle), x = x, y = y, z = z }
+        end
+    end
+    for handle, animal in pairs(Ohota.seen) do
+        if not seen[handle] then
+            animal.time = nowTime
+            Ohota.vanished[#Ohota.vanished + 1] = animal
+        end
+    end
+    Ohota.seen = seen
+
+    for _, list in ipairs({ Ohota.vanished, Ohota.created }) do
+        for i = #list, 1, -1 do
+            if nowTime - list[i].time > Ohota.MATCH_SECONDS then table.remove(list, i) end
         end
     end
 
-    if nearestHandle then
-        if doesCharExist(nearestHandle) then collectedDeadAnimals[nearestHandle] = true end
-        deadAnimals[nearestHandle] = nil
+    for i = #Ohota.created, 1, -1 do
+        local object = Ohota.created[i]
+        for j = #Ohota.vanished, 1, -1 do
+            local animal = Ohota.vanished[j]
+            if ohotaDistance3D(object.x, object.y, object.z, animal.x, animal.y, animal.z) <= Ohota.MATCH_METERS then
+                if not Ohota.corpseModels[object.model] then
+                    Ohota.corpseModels[object.model] = animal.model
+                    if animal.model == 15556 then
+                        ohotaConfig.Ohota.BoarCorpse = object.model
+                        markOhotaDirty()
+                    end
+                end
+                table.remove(Ohota.created, i)
+                table.remove(Ohota.vanished, j)
+                break
+            end
+        end
+    end
+end
+
+local function ohotaUpdateDeadAnimals(chars)
+    Ohota.learnCorpses(chars)
+    -- список строится заново: собранная туша исчезает вместе с объектом
+    for key in pairs(deadAnimals) do deadAnimals[key] = nil end
+    if not Ohota.dead[0] and not Ohota.tracers[0] then return end
+
+    for _, obj in pairs(getAllObjects()) do
+        local animalModel = Ohota.corpseModels[getObjectModel(obj)]
+        if animalModel then
+            local res, x, y, z = getObjectCoordinates(obj)
+            if res then deadAnimals[obj] = { model = animalModel, x = x, y = y, z = z } end
+        end
     end
 end
 
 local function ohotaDrawAnimals(chars)
     ohotaTextQueue = {}
-    if not Ohota.wh[0] then return end
+    if not Ohota.wh[0] and not Ohota.dead[0] then return end
 
     local playerX, playerY, playerZ = getCharCoordinates(PLAYER_PED)
     local screenX, screenY = convert3DCoordsToScreen(playerX, playerY, playerZ)
     local aimHandle = Ohota.aim[0] and Ohota.aimHandle or nil
     local hasAimHandle = ohotaIsValidAimTarget(aimHandle)
 
-    for _, handle in pairs(chars) do
+    for _, handle in pairs(Ohota.wh[0] and chars or {}) do
         if handle ~= PLAYER_PED and doesCharExist(handle) and isCharOnScreen(handle) then
             local model = getCharModel(handle)
             local info = animalInfo[model]
@@ -1578,7 +1680,7 @@ local function ohotaDrawAnimals(chars)
             local x, y, z = getCharCoordinates(handle)
             local labelX, labelY = convert3DCoordsToScreen(x, y, z)
 
-            if health > 0 and (info or Ohota.players[0]) then
+            if health > 0 and not isCharDead(handle) and (info or Ohota.players[0]) then
                 local healthInfo
                 if info then
                     healthInfo = ohotaAnimalHealthInfo(info, health)
@@ -1618,7 +1720,7 @@ local function ohotaDrawAnimals(chars)
     if Ohota.dead[0] then
         local screenWidth, screenHeight = getScreenResolution()
         for _, state in pairs(deadAnimals) do
-            if isPointOnScreen(state.x, state.y, state.z) then
+            if isPointOnScreen(state.x, state.y, state.z, 1.0) then
                 local labelX, labelY = convert3DCoordsToScreen(state.x, state.y, state.z)
                 if labelX >= 0 and labelX <= screenWidth and labelY >= 0 and labelY <= screenHeight then
                     local info = animalInfo[state.model]
@@ -1654,7 +1756,7 @@ local function ohotaDrawTracers(chars)
     end
 
     for _, state in pairs(deadAnimals) do
-        if isPointOnScreen(state.x, state.y, state.z) then
+        if isPointOnScreen(state.x, state.y, state.z, 1.0) then
             local targetX, targetY = convert3DCoordsToScreen(state.x, state.y, state.z)
             if targetX >= 0 and targetX <= screenWidth and targetY >= 0 and targetY <= screenHeight then
                 renderDrawLine(centerX, centerY, targetX, targetY, thickness, color)
@@ -1671,7 +1773,8 @@ local function ohotaCleanStillAnimals(chars)
 
     local nowTime, seen = os.clock(), {}
     for _, handle in pairs(chars) do
-        if handle ~= PLAYER_PED and doesCharExist(handle) and ohotaIsAnimal(handle) then
+        if handle ~= PLAYER_PED and doesCharExist(handle) and ohotaIsAnimal(handle)
+            and not ohotaIsDead(handle) then
             seen[handle] = true
             local x, y, z = getCharCoordinates(handle)
             local state, model = animalLastState[handle], getCharModel(handle)
@@ -1792,7 +1895,6 @@ local function ohotaOnPacket(bs)
             if started then Ohota.autoYClicker:Start()
             elseif finished then Ohota.autoYClicker:Stop() end
         end
-        if finished then animalPickupFinished = true end
     end)
     raknetBitStreamSetReadOffset(bs, startOffset)
     if not ok then print("[\206\245\238\242\224] \206\248\232\225\234\224 \240\224\241\239\224\234\238\226\234\232 \239\224\234\229\242\224: " .. tostring(err)) end
@@ -1821,7 +1923,6 @@ stopOhota = function(silent)
     Ohota.enabled = false
     Ohota.aimHandle = nil
     Ohota.autoYClicker:Stop()
-    animalPickupFinished = false
     if not silent then
         pushLog("\206\245\238\242\224 \238\241\242\224\237\238\226\235\229\237\224", "muted")
         Notifications.push("info", "\206\245\238\242\224", "\204\238\228\243\235\252 \238\241\242\224\237\238\226\235\229\237")
@@ -1876,6 +1977,10 @@ function onReceivePacket(id, bs)
     if shkola then shkola.onPacket(id, bs) end
     if ezsim then ezsim.onPacket(id, bs) end
     if ugon then ugon.onPacket(id, bs) end
+    if ugonLog then
+        local okLog, errLog = pcall(ugonLog.onPacket, bs)
+        if not okLog then print("[ugonLog] onPacket error: " .. tostring(errLog)) end
+    end
     if metsearch then metsearch.onPacket(id, bs) end
     if truck.enabled then
         if truckPacket(bs) == false then return false end
@@ -1890,6 +1995,10 @@ end
 function ev.onServerMessage(color, text)
     if S.telegram then S.telegram.onServerMessage(text) end
     if metsearch then metsearch.onServerMessage(color, text) end
+    if ugonLog then
+        local okLog, errLog = pcall(ugonLog.check, "chat", text)
+        if not okLog then print("[ugonLog] chat error: " .. tostring(errLog)) end
+    end
 end
 
 --================= ������ =================--
@@ -2019,6 +2128,156 @@ end
 local Ui = {}
 local ROW_H = 54
 
+-- ===== плюшки оформления =====
+function Ui.r(v)
+    return math_floor(v * S.round[0] / 12 + 0.5)
+end
+
+Ui.surfaces = {
+    { bg = { 0.035, 0.035, 0.043 }, card = { 0.070, 0.068, 0.080 }, cardHi = { 0.105, 0.098, 0.113 }, border = { 0.155, 0.135, 0.145 } },
+    { bg = { 0.040, 0.042, 0.046 }, card = { 0.075, 0.078, 0.084 }, cardHi = { 0.110, 0.114, 0.122 }, border = { 0.160, 0.165, 0.175 } },
+    { bg = { 0.028, 0.034, 0.056 }, card = { 0.058, 0.068, 0.100 }, cardHi = { 0.090, 0.104, 0.145 }, border = { 0.130, 0.150, 0.210 } },
+    { bg = { 0.050, 0.030, 0.036 }, card = { 0.088, 0.056, 0.064 }, cardHi = { 0.125, 0.082, 0.092 }, border = { 0.200, 0.125, 0.140 } },
+    { bg = { 0.000, 0.000, 0.000 }, card = { 0.040, 0.040, 0.045 }, cardHi = { 0.075, 0.075, 0.085 }, border = { 0.130, 0.130, 0.140 } },
+}
+Ui.surfNames = { ru("Классика"), ru("Графит"), ru("Полночь"), ru("Бордо"), ru("OLED чёрный") }
+for i, v in ipairs(Ui.surfNames) do Ui.surfNames[i] = u8(v) end
+Ui.surfItems = imgui.new["const char*"][#Ui.surfNames](Ui.surfNames)
+
+Ui.partNames = { ru("Выключены"), ru("Немного"), ru("Много") }
+for i, v in ipairs(Ui.partNames) do Ui.partNames[i] = u8(v) end
+Ui.partItems = imgui.new["const char*"][#Ui.partNames](Ui.partNames)
+
+function Ui.fontIndex(name)
+    for i, set in ipairs(Fonts.sets or {}) do
+        if set.name == name then return i - 1 end
+    end
+    return 0
+end
+
+-- применяет выбранное семейство шрифтов и размер (масштаб 80-125%)
+function Ui.applyFont()
+    local set = Fonts.sets and (Fonts.sets[S.fontFamily[0] + 1] or Fonts.sets[1])
+    if set then
+        Fonts.body, Fonts.bold, Fonts.smallBold, Fonts.heading = set.body, set.bold, set.smallBold, set.heading
+        S.fontName = set.name
+    end
+    imgui.GetIO().FontGlobalScale = clamp(S.fontSize[0], 80, 125) / 100
+end
+
+function Ui.applySurface(idx)
+    local s = Ui.surfaces[(tonumber(idx) or 0) + 1] or Ui.surfaces[1]
+    for k, v in pairs(s) do
+        local t = P[k]
+        t[1], t[2], t[3] = v[1], v[2], v[3]
+    end
+end
+Ui.applySurface(S.surface[0])
+
+function Ui.hsv(h, s, v)
+    local i = math_floor(h * 6)
+    local f = h * 6 - i
+    local p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
+    i = i % 6
+    if i == 0 then return v, t, p
+    elseif i == 1 then return q, v, p
+    elseif i == 2 then return p, v, t
+    elseif i == 3 then return p, q, v
+    elseif i == 4 then return t, p, v end
+    return v, p, q
+end
+
+-- переливание акцента: меняет только P.accent, сохранённый цвет не трогает
+function Ui.tickAccent()
+    if S.rainbow[0] then
+        local r, g, b = Ui.hsv((now() * (0.02 + S.rainbowSpeed[0] * 0.02)) % 1, 0.78, 1.0)
+        P.accent[1], P.accent[2], P.accent[3] = r, g, b
+        Ui.rainbowOn = true
+    elseif Ui.rainbowOn then
+        Ui.rainbowOn = false
+        update_accent()
+    end
+end
+
+Ui.parts = {}
+function Ui.drawParticles(dl, x, y, w, h)
+    local want = ({ 0, 18, 40 })[(tonumber(S.particles[0]) or 0) + 1] or 0
+    local list = Ui.parts
+    while #list < want do
+        list[#list + 1] = { x = math.random(), y = math.random(), s = 0.02 + math.random() * 0.05,
+            r = 1 + math.random() * 2.2, ph = math.random() * 6.28 }
+    end
+    while #list > want do list[#list] = nil end
+    if want == 0 then Ui.partT = nil; return end
+    local t = now()
+    local dt = clamp(t - (Ui.partT or t), 0, 0.1)
+    Ui.partT = t
+    for _, p in ipairs(list) do
+        p.y = p.y - p.s * dt
+        if p.y < 0 then p.y = 1; p.x = math.random() end
+        local px = clamp(x + 6 + (w - 12) * (p.x + 0.015 * math_sin(t * 0.8 + p.ph)), x + 6, x + w - 6)
+        local py = y + 6 + (h - 12) * p.y
+        local edge = math.min(1, p.y * 6, (1 - p.y) * 6)
+        local a = (0.10 + 0.10 * math_sin(t * 1.5 + p.ph)) * edge
+        dl:AddCircleFilled(ImVec2(px, py), p.r, u32(P.accent, a), 10)
+    end
+end
+
+-- бегущий блик по верхней линии окна
+function Ui.drawShimmer(dl, x, y, w)
+    if not S.shimmer[0] then return end
+    local x0, span, half = x + 20, w - 40, 90
+    local center = x0 + ((now() * 0.28) % 1.4 - 0.2) * span
+    local left = math.max(center - half, x0)
+    local mid = clamp(center, x0, x0 + span)
+    local right = math.min(center + half, x0 + span)
+    local c0, c1 = u32({ 1, 1, 1 }, 0), u32({ 1, 0.92, 0.92 }, 0.95)
+    if left < mid then dl:AddRectFilledMultiColor(ImVec2(left, y), ImVec2(mid, y + 2), c0, c1, c1, c0) end
+    if mid < right then dl:AddRectFilledMultiColor(ImVec2(mid, y), ImVec2(right, y + 2), c1, c0, c0, c1) end
+end
+
+-- живой предпросмотр: переключатели, кнопка, статус и полоса прогресса
+function Ui.preview(x, y, w, h)
+    local dl = imgui.GetWindowDrawList()
+    local cy = y + h * 0.5
+    local sx = x + 18
+    dl:AddRectFilled(ImVec2(sx, cy - 10), ImVec2(sx + 38, cy + 10), u32(P.accent), 10)
+    dl:AddCircleFilled(ImVec2(sx + 28, cy), 7, u32({ 0.96, 0.95, 0.95 }), 20)
+    dl:AddRectFilled(ImVec2(sx + 50, cy - 10), ImVec2(sx + 88, cy + 10), u32(P.cardHi, 0.8), 10)
+    dl:AddRect(ImVec2(sx + 50, cy - 10), ImVec2(sx + 88, cy + 10), u32(P.border, 0.9), 10, nil, 1)
+    dl:AddCircleFilled(ImVec2(sx + 60, cy), 7, u32({ 0.96, 0.95, 0.95 }), 20)
+
+    local bx, bw, bh = sx + 108, 120, 34
+    local by = cy - bh * 0.5
+    if S.glow[0] > 0.02 then
+        for i = 8, 1, -2 do
+            dl:AddRect(ImVec2(bx - i * 0.5, by - i * 0.5), ImVec2(bx + bw + i * 0.5, by + bh + i * 0.5),
+                u32(P.accent, 0.035 * S.glow[0] * (8 - i + 2) / 2), Ui.r(8) + i * 0.5, nil, 1.5)
+        end
+    end
+    dl:AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), u32(P.accent, 0.8), Ui.r(8))
+    dl:AddRectFilledMultiColor(ImVec2(bx, by), ImVec2(bx + bw, by + bh * 0.5),
+        u32({ 1, 1, 1 }, 0.16), u32({ 1, 1, 1 }, 0.16), u32({ 1, 1, 1 }, 0), u32({ 1, 1, 1 }, 0))
+    local label = u8(ru("Кнопка"))
+    local ts = imgui.CalcTextSize(label)
+    text(dl, bx + (bw - ts.x) * 0.5, by + (bh - ts.y) * 0.5, u32({ 1, 1, 1 }), label, Fonts.bold)
+
+    local chipX, chipW = bx + bw + 20, 112
+    dl:AddRectFilled(ImVec2(chipX, cy - 13), ImVec2(chipX + chipW, cy + 13), u32(P.success, 0.14), Ui.r(13))
+    dl:AddRect(ImVec2(chipX, cy - 13), ImVec2(chipX + chipW, cy + 13), u32(P.success, 0.4), Ui.r(13), nil, 1)
+    dl:AddCircleFilled(ImVec2(chipX + 14, cy), 3.5 + 0.8 * math_sin(now() * 4), u32(P.success), 12)
+    text(dl, chipX + 26, cy - 8, u32(P.success), u8(ru("Работает")), Fonts.smallBold)
+
+    local px = chipX + chipW + 20
+    local pw = x + w - 18 - px
+    if pw > 40 then
+        local frac = 0.5 + 0.5 * math_sin(now() * 1.2)
+        dl:AddRectFilled(ImVec2(px, cy - 4), ImVec2(px + pw, cy + 4), u32(P.cardHi), 4)
+        dl:AddRectFilledMultiColor(ImVec2(px, cy - 4), ImVec2(px + math.max(6, pw * frac), cy + 4),
+            u32(P.accent, 0.55), u32(P.accent, 1), u32(P.accent, 1), u32(P.accent, 0.55))
+    end
+end
+
 function Ui.switch(id, value)
     local w, h = 38, 20
     local p = imgui.GetCursorScreenPos()
@@ -2067,20 +2326,20 @@ function Ui.button(id, label, w, h, variant, disabled)
         tc = u32(P.text)
     end
 
-    if variant == "accent" and not disabled then
+    if variant == "accent" and not disabled and S.glow[0] > 0.02 then
         local g = hovered and 14 or 8
         for i = g, 1, -2 do
             dl:AddRect(ImVec2(p.x - i * 0.5, p.y - i * 0.5), ImVec2(p.x + w + i * 0.5, p.y + h + i * 0.5),
-                u32(P.accent, 0.035 * (g - i + 2) / 2), 8 + i * 0.5, nil, 1.5)
+                u32(P.accent, 0.035 * S.glow[0] * (g - i + 2) / 2), Ui.r(8) + i * 0.5, nil, 1.5)
         end
     end
-    dl:AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, 8)
+    dl:AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, Ui.r(8))
     if variant == "accent" and not disabled then
         dl:AddRectFilledMultiColor(p, ImVec2(p.x + w, p.y + h * 0.5),
             u32({1,1,1}, 0.16), u32({1,1,1}, 0.16), u32({1,1,1}, 0), u32({1,1,1}, 0))
     end
     if variant ~= "accent" then
-        dl:AddRect(p, ImVec2(p.x + w, p.y + h), border, 8, nil, 1)
+        dl:AddRect(p, ImVec2(p.x + w, p.y + h), border, Ui.r(8), nil, 1)
     end
 
     local rendered = u8(label)
@@ -2112,8 +2371,8 @@ function Ui.group(title, items)
         text(dl, p.x + 12, p.y + 3, u32(P.muted), u8(title), Fonts.smallBold)
     end
     local top = p.y + (title and 26 or 0)
-    dl:AddRectFilled(ImVec2(p.x, top), ImVec2(p.x + w, top + total), u32(P.card), 12)
-    dl:AddRect(ImVec2(p.x, top), ImVec2(p.x + w, top + total), u32(P.border, 0.7), 12, nil, 1)
+    dl:AddRectFilled(ImVec2(p.x, top), ImVec2(p.x + w, top + total), u32(P.card), Ui.r(12))
+    dl:AddRect(ImVec2(p.x, top), ImVec2(p.x + w, top + total), u32(P.border, 0.7), Ui.r(12), nil, 1)
 
     local y = top
     for i, it in ipairs(items) do
@@ -2124,7 +2383,7 @@ function Ui.group(title, items)
         if it.title then
             if it.desc and it.desc ~= "" then
                 text(dl, p.x + 16, y + 9, u32(P.text), u8(it.title), Fonts.bold)
-                text(dl, p.x + 16, y + 30, u32(P.muted), u8(it.desc), Fonts.smallBold)
+                text(dl, p.x + 16, y + 30, u32(P.text, 0.85), u8(it.desc), Fonts.body)
             else
                 text(dl, p.x + 16, y + (h - 18) * 0.5, u32(P.text), u8(it.title), Fonts.bold)
             end
@@ -2181,8 +2440,8 @@ end
 function Ui.statCard(title, value, accent, w, h)
     local p = imgui.GetCursorScreenPos()
     local dl = imgui.GetWindowDrawList()
-    dl:AddRectFilled(p, ImVec2(p.x + w, p.y + h), u32(P.card), 12)
-    dl:AddRect(p, ImVec2(p.x + w, p.y + h), u32(P.border, 0.7), 12, nil, 1)
+    dl:AddRectFilled(p, ImVec2(p.x + w, p.y + h), u32(P.card), Ui.r(12))
+    dl:AddRect(p, ImVec2(p.x + w, p.y + h), u32(P.border, 0.7), Ui.r(12), nil, 1)
     dl:AddRectFilled(ImVec2(p.x + 1, p.y + 16), ImVec2(p.x + 4, p.y + h - 16), u32(accent), 2)
     text(dl, p.x + 16, p.y + 12, u32(P.muted), u8(title), Fonts.smallBold)
     text(dl, p.x + 16, p.y + 32, u32(P.text), u8(value), Fonts.heading)
@@ -2194,12 +2453,12 @@ function Ui.moduleCard(id, title, desc, icon, running, status, w, onToggle, onOp
     local dl = imgui.GetWindowDrawList()
     local p = imgui.GetCursorScreenPos()
     local h = 108
-    dl:AddRectFilled(p, ImVec2(p.x + w, p.y + h), u32(P.card), 14)
+    dl:AddRectFilled(p, ImVec2(p.x + w, p.y + h), u32(P.card), Ui.r(14))
     if running then
         dl:AddRectFilledMultiColor(p, ImVec2(p.x + w, p.y + h),
             u32(P.accent, 0.14), u32(P.accent, 0.02), u32(P.accent, 0.02), u32(P.accent, 0.14))
     end
-    dl:AddRect(p, ImVec2(p.x + w, p.y + h), u32(running and P.accent or P.border, running and 0.55 or 0.7), 14, nil, 1)
+    dl:AddRect(p, ImVec2(p.x + w, p.y + h), u32(running and P.accent or P.border, running and 0.55 or 0.7), Ui.r(14), nil, 1)
 
     local ix, iy = p.x + 18, p.y + 22
     dl:AddRectFilled(ImVec2(ix, iy), ImVec2(ix + 52, iy + 52), u32(P.accent, 0.18), 12)
@@ -2240,7 +2499,7 @@ local Tabs = {
     { ru("Главная"), ru("Обзор модулей и управление"), 1 },
     { ru("Рыбалка"), ru("Автоматическая ловля и сбор улова"), 2 },
     { ru("Дальнобойщик"), ru("Автоматический выбор заказов"), 5 },
-    { ru("Оформление"), ru("Цвета, прозрачность и HUD"), 3 },
+    { ru("Оформление"), ru("Темы, шрифт, анимации и HUD"), 3 },
     { ru("Настройки"), ru("Управление, уведомления и выход"), 4 },
     { ru("Поезд"), ru("Автопилот машиниста"), 5 },
 }
@@ -2733,6 +2992,7 @@ function ugon.onPacket(id, bs)
     end
     ugon.last = code
     ugon.armed = false
+    ugonLog.hackAt = os.time()
     lua_thread.create(function()
         local delay = math.max(0, tonumber(S.ugonDelay[0]) or 100)
         wait(delay) ugon.sendCode(code)
@@ -2757,7 +3017,7 @@ function ugon.render(w)
 
     Ui.group(ru("Настройки"), {
         { kind = "slider", id = "ugon_delay", title = ru("Задержка отправки"), desc = ru("Пауза перед каждым отправлением кода"),
-          ptr = S.ugonDelay, mn = 0, mx = 2000, fmt = "%d " .. ru("мс") },
+          ptr = S.ugonDelay, mn = 0, mx = 20000, fmt = "%d " .. ru("мс") },
     })
 
     Ui.group(ru("Статистика"), {
@@ -2765,6 +3025,381 @@ function ugon.render(w)
         { title = ru("Отправок кода"), desc = tostring(ugon.sent) },
         { title = ru("Как пользоваться"), desc = ru("Включите ожидание (или /ugon), затем начните взлом авто") },
     })
+
+    ugonLog.render(w)
+end
+
+--================= Логгер угонов =================--
+-- Глобальная таблица (как ugon): в основном чанке почти исчерпан лимит локальных переменных.
+ugonLog = {
+    path = getWorkingDirectory() .. "\\config\\SofterRadmira_ugon_log.tsv",
+    diagPath = getWorkingDirectory() .. "\\config\\SofterRadmira_ugon_diag.log",
+    records = {}, loadedAt = -10,
+    session = {}, sessionTotal = 0,
+    hackAt = nil, lastModel = 0, lastModelAt = 0,
+    lastAmount = 0, lastAmountAt = -100,
+    lastMoney = nil, nextTick = 0,
+    filter = nil, -- nil = все аккаунты
+    -- Слова в CP1251, строчные. Если сервер пишет о выплате иначе, правьте эти списки.
+    theftWords = { ru("угон"), ru("угнан"), ru("разборк"), ru("скупщик") },
+    carWords = { ru("транспорт"), ru("автомобил"), ru("машин"), ru("авто ") },
+    payWords = { ru("получил"), ru("заработал"), ru("выплат"), ru("заплатил") },
+}
+
+function ugonLog.lower(s)
+    return (s:gsub("[A-Z\168\192-\223]", function(c)
+        local b = c:byte()
+        if b == 168 then return string.char(184) end
+        return string.char(b + 32)
+    end))
+end
+
+function ugonLog.has(s, words)
+    for _, word in ipairs(words) do
+        if s:find(word, 1, true) then return true end
+    end
+    return false
+end
+
+function ugonLog.money(n)
+    local s = tostring(math.floor(n))
+    return (s:reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")) .. " руб."
+end
+
+-- Достаёт сумму из строки: сначала ищем число рядом с валютой, затем после слова о выплате.
+function ugonLog.amount(s)
+    s = s:gsub("(%d)[ %.,\160](%d%d%d)%f[%D]", "%1%2")
+    s = s:gsub("(%d)[ %.,\160](%d%d%d)%f[%D]", "%1%2")
+    local n = s:match("(%d+)%s*" .. ru("руб")) or s:match("(%d+)%s*" .. ru("р%."))
+        or s:match("%$%s*(%d+)") or s:match("(%d+)%s*%$")
+    if not n then
+        for _, word in ipairs(ugonLog.payWords) do
+            local from = s:find(word, 1, true)
+            if from then
+                n = s:sub(from):match("%f[%d](%d%d%d+)%f[%D]")
+                if n then break end
+            end
+        end
+    end
+    n = tonumber(n)
+    if n and n >= 100 and n <= 100000000 then return n end
+end
+
+-- Чат игроков, объявления и админ-чат не должны попадать в статистику.
+function ugonLog.isPlayerText(s)
+    return s:find("%[%d+%][^:]-:") ~= nil
+        or s:find("^%s*[%a_]+_[%a_]+[^:]-:") ~= nil
+        or s:find(ru("говорит"), 1, true) ~= nil
+        or s:find(ru("объявление"), 1, true) ~= nil
+        or s:find("[a]", 1, true) ~= nil
+end
+
+-- Возвращает сумму, если строка похожа на выплату за угон.
+function ugonLog.parse(raw)
+    local s = ugonLog.lower((raw:gsub("{%x%x%x%x%x%x}", "")))
+    if ugonLog.isPlayerText(s) or not ugonLog.has(s, ugonLog.payWords) then return nil end
+    local theft = ugonLog.has(s, ugonLog.theftWords)
+    -- после взлома (30 минут) достаточно упоминания транспорта
+    if not theft and ugonLog.hackAt and os.time() - ugonLog.hackAt < 1800 then
+        theft = ugonLog.has(s, ugonLog.carWords)
+    end
+    if theft then return ugonLog.amount(s) end
+end
+
+function ugonLog.account()
+    local nick, server = "?", "?"
+    pcall(function()
+        local ok, id = sampGetPlayerIdByCharHandle(PLAYER_PED)
+        if ok then nick = sampGetPlayerNickname(id) end
+        server = sampGetCurrentServerName()
+    end)
+    return (nick:gsub("[\t\r\n]", " ")), (server:gsub("[\t\r\n]", " "))
+end
+
+-- Файл общий для всех аккаунтов на этом ПК: только дописываем и периодически перечитываем.
+function ugonLog.load(force)
+    if not force and os.clock() - ugonLog.loadedAt < 2 then return end
+    ugonLog.loadedAt = os.clock()
+    local file = io.open(ugonLog.path, "r")
+    local records = {}
+    if file then
+        for line in file:lines() do
+            local t, date, nick, server, amount, model =
+                line:match("^(%d+)\t([%d%-]+)\t([^\t]*)\t([^\t]*)\t(%d+)\t(%d+)")
+            if t then
+                records[#records + 1] = { time = tonumber(t), date = date, nick = nick,
+                    server = server, amount = tonumber(amount), model = tonumber(model), line = line }
+            end
+        end
+        file:close()
+    end
+    ugonLog.records = records
+end
+
+function ugonLog.add(amount)
+    local nick, server = ugonLog.account()
+    local t = os.time()
+    local model = 0
+    if t - ugonLog.lastModelAt < 900 then model = ugonLog.lastModel end
+    local rec = { time = t, date = os.date("%Y-%m-%d", t), nick = nick, server = server,
+        amount = amount, model = model }
+    rec.line = string.format("%d\t%s\t%s\t%s\t%d\t%d", t, rec.date, nick, server, amount, model)
+
+    local file = io.open(ugonLog.path, "a")
+    if file then
+        file:write(rec.line, "\n")
+        file:close()
+    else
+        sampAddChatMessage("{FF0000}[ugon]{FFFFFF} " .. ru("Не удалось записать лог угонов"), -1)
+    end
+    table.insert(ugonLog.session, rec)
+    ugonLog.sessionTotal = ugonLog.sessionTotal + amount
+    ugonLog.hackAt = nil
+    ugonLog.load(true)
+
+    sampAddChatMessage("{00FF00}[ugon]{FFFFFF} +" .. ru(ugonLog.money(amount)) ..
+        ru(" | за сессию: ") .. ru(ugonLog.money(ugonLog.sessionTotal)), -1)
+    Notifications.push("success", ru("Угон сдан"), "+" .. ru(ugonLog.money(amount)))
+end
+
+function ugonLog.removeLast()
+    ugonLog.load(true)
+    local nick = ugonLog.account()
+    local index
+    for i = #ugonLog.records, 1, -1 do
+        if ugonLog.records[i].nick == nick then index = i break end
+    end
+    if not index then return end
+    local removed = table.remove(ugonLog.records, index)
+    local file = io.open(ugonLog.path, "w")
+    if not file then return end
+    for _, rec in ipairs(ugonLog.records) do file:write(rec.line, "\n") end
+    file:close()
+    for i = #ugonLog.session, 1, -1 do
+        if ugonLog.session[i].line == removed.line then
+            ugonLog.sessionTotal = ugonLog.sessionTotal - table.remove(ugonLog.session, i).amount
+            break
+        end
+    end
+    sampAddChatMessage("{00FF00}[ugon]{FFFFFF} " .. ru("Удалена запись: ") .. ru(ugonLog.money(removed.amount)), -1)
+end
+
+function ugonLog.diag(source, s)
+    if not S.ugonDiag[0] then return end
+    local file = io.open(ugonLog.diagPath, "a")
+    if not file then return end
+    if file:seek("end") < 512 * 1024 then
+        file:write(os.date("%d.%m %H:%M:%S "), source, " | ", u8:encode(s:sub(1, 600), "CP1251"), "\n")
+    end
+    file:close()
+end
+
+function ugonLog.check(source, s)
+    if source == "chat" then
+        if not ugonLog.isPlayerText(ugonLog.lower(s)) and s:find("%d") then ugonLog.diag(source, s) end
+    else
+        local low = ugonLog.lower(s)
+        if ugonLog.has(low, ugonLog.payWords) or ugonLog.has(low, ugonLog.theftWords) then
+            ugonLog.diag(source, s)
+        end
+    end
+    local amount = ugonLog.parse(s)
+    if not amount then return end
+    -- одна и та же выплата может прийти и в чат, и в интерфейс
+    if amount == ugonLog.lastAmount and os.clock() - ugonLog.lastAmountAt < 10 then return end
+    ugonLog.lastAmount, ugonLog.lastAmountAt = amount, os.clock()
+    ugonLog.add(amount)
+end
+
+function ugonLog.onPacket(bs)
+    local chars = {}
+    raknetBitStreamResetReadPointer(bs)
+    for i = 1, math.min(raknetBitStreamGetNumberOfBytesUsed(bs), 4096) do
+        local b = raknetBitStreamReadInt8(bs)
+        if b < 0 then b = b + 256 end
+        if b >= 32 then chars[#chars + 1] = string.char(b) end
+    end
+    raknetBitStreamResetReadPointer(bs)
+    local s = table.concat(chars)
+    if s:find("\208[\176-\191]") then s = u8:decode(s) end -- интерфейс прислал UTF-8
+    ugonLog.check("ui", s)
+end
+
+function ugonLog.update()
+    if os.clock() < ugonLog.nextTick then return end
+    ugonLog.nextTick = os.clock() + 0.5
+    if isCharInAnyCar(PLAYER_PED) then
+        ugonLog.lastModel = getCarModel(storeCarCharIsInNoSave(PLAYER_PED))
+        ugonLog.lastModelAt = os.time()
+    end
+    local ok, money = pcall(getPlayerMoney, PLAYER_HANDLE)
+    if ok and money then
+        if ugonLog.lastMoney and money ~= ugonLog.lastMoney then
+            ugonLog.diag("money", tostring(money - ugonLog.lastMoney))
+        end
+        ugonLog.lastMoney = money
+    end
+end
+
+function ugonLog.carName(model)
+    if not model or model == 0 then return "Авто" end
+    return RadmirCars.nameOf(model) or ("ID " .. model)
+end
+
+function ugonLog.dateLabel(date)
+    local y, m, d = date:match("(%d+)-(%d+)-(%d+)")
+    return d .. "." .. m .. "." .. y
+end
+
+-- Панель на главном экране
+function ugonLog.renderPanel()
+    local display = imgui.GetIO().DisplaySize
+    local rows = math.min(#ugonLog.session, 5)
+    local W, H = 290, 66 + math.max(rows, 1) * 22
+    local x = S.ugonPanelSide[0] == 1 and 14 or display.x - W - 14
+    imgui.SetNextWindowPos(ImVec2(x, display.y * 0.36), Cond.Always)
+    imgui.SetNextWindowSize(ImVec2(W, H), Cond.Always)
+    imgui.PushStyleColor(imgui.Col.WindowBg, ImVec4(0, 0, 0, 0))
+    imgui.PushStyleColor(imgui.Col.Border, ImVec4(0, 0, 0, 0))
+    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, ImVec2(0, 0))
+    imgui.Begin("##sr_ugon_panel", nil,
+        imgui.WindowFlags.NoTitleBar + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove +
+        imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.NoInputs + imgui.WindowFlags.NoBringToFrontOnFocus)
+    local dl = imgui.GetWindowDrawList()
+    local p = imgui.GetWindowPos()
+    dl:AddRectFilled(p, ImVec2(p.x + W, p.y + H), u32(P.bg, 0.88), 12)
+    dl:AddRect(p, ImVec2(p.x + W, p.y + H), u32(P.accent, 0.5), 12, nil, 1)
+    text(dl, p.x + 14, p.y + 10, u32(P.text), u8(ru("Угоны за сессию: ") .. #ugonLog.session), Fonts.bold)
+    local y = p.y + 34
+    if rows == 0 then
+        text(dl, p.x + 14, y, u32(P.muted), u8(ru("Пока нет сданных машин")), Fonts.smallBold)
+        y = y + 22
+    end
+    for i = #ugonLog.session, #ugonLog.session - rows + 1, -1 do
+        local rec = ugonLog.session[i]
+        local price = "+" .. ugonLog.money(rec.amount)
+        local name = ugonLog.carName(rec.model)
+        imgui.PushFont(Fonts.smallBold)
+        dl:PushClipRect(ImVec2(p.x + 14, y), ImVec2(p.x + W - textWidth(price, Fonts.smallBold) - 24, y + 20), true)
+        dl:AddText(ImVec2(p.x + 14, y + 2), u32(P.muted), name)
+        dl:PopClipRect()
+        imgui.PopFont()
+        text(dl, p.x + W - textWidth(price, Fonts.smallBold) - 14, y + 2, u32(P.success), price, Fonts.smallBold)
+        y = y + 22
+    end
+    dl:AddLine(ImVec2(p.x + 14, y + 2), ImVec2(p.x + W - 14, y + 2), u32(P.border), 1)
+    local total = ugonLog.money(ugonLog.sessionTotal)
+    text(dl, p.x + 14, y + 8, u32(P.text), u8(ru("Итого")), Fonts.bold)
+    text(dl, p.x + W - textWidth(total, Fonts.bold) - 14, y + 8, u32(P.success), total, Fonts.bold)
+    imgui.End()
+    imgui.PopStyleVar(1)
+    imgui.PopStyleColor(2)
+end
+
+-- Блоки статистики во вкладке "Автоугон"
+function ugonLog.render(w)
+    ugonLog.load()
+    local nicks, seen = {}, {}
+    for _, rec in ipairs(ugonLog.records) do
+        if not seen[rec.nick] then seen[rec.nick] = true nicks[#nicks + 1] = rec.nick end
+    end
+
+    local today = os.date("%Y-%m-%d")
+    local todaySum, allSum, todayCount = 0, 0, 0
+    local days, dayList, accounts = {}, {}, {}
+    for _, rec in ipairs(ugonLog.records) do
+        local acc = accounts[rec.nick] or { today = 0, all = 0, count = 0 }
+        accounts[rec.nick] = acc
+        acc.all, acc.count = acc.all + rec.amount, acc.count + 1
+        if rec.date == today then acc.today = acc.today + rec.amount end
+        if not ugonLog.filter or ugonLog.filter == rec.nick then
+            allSum = allSum + rec.amount
+            if rec.date == today then todaySum, todayCount = todaySum + rec.amount, todayCount + 1 end
+            local day = days[rec.date]
+            if not day then
+                day = { date = rec.date, sum = 0, count = 0 }
+                days[rec.date] = day
+                dayList[#dayList + 1] = day
+            end
+            day.sum, day.count = day.sum + rec.amount, day.count + 1
+        end
+    end
+    table.sort(dayList, function(a, b) return a.date > b.date end)
+
+    Ui.label(ru("Заработок с угонов"))
+    local cw = (w - 16) / 3
+    Ui.statCard(ru("За сессию"), ru(ugonLog.money(ugonLog.sessionTotal)), P.success, cw, 66)
+    imgui.SameLine()
+    Ui.statCard(ru("Сегодня: ") .. todayCount, ru(ugonLog.money(todaySum)), P.accent, cw, 66)
+    imgui.SameLine()
+    Ui.statCard(ru("За всё время"), ru(ugonLog.money(allSum)), P.warning, cw, 66)
+    imgui.Dummy(ImVec2(10, 16))
+
+    if #nicks > 0 then
+        local items = {
+            { title = ru("Все аккаунты"), kind = "button", id = "ugon_acc_all", bw = 110,
+              label = ugonLog.filter and ru("Показать") or ru("Выбрано"),
+              variant = ugonLog.filter and "ghost" or "accent", onClick = function() ugonLog.filter = nil end },
+        }
+        for i, nick in ipairs(nicks) do
+            local acc = accounts[nick]
+            items[#items + 1] = {
+                title = nick,
+                desc = ru("Сегодня: " .. ugonLog.money(acc.today) .. "  |  всего: " .. ugonLog.money(acc.all) ..
+                    "  |  угонов: " .. acc.count),
+                h = 54, kind = "button", id = "ugon_acc_" .. i, bw = 110,
+                label = ugonLog.filter == nick and ru("Выбрано") or ru("Показать"),
+                variant = ugonLog.filter == nick and "accent" or "ghost",
+                onClick = function() ugonLog.filter = nick end,
+            }
+        end
+        Ui.group(ru("Аккаунты"), items)
+    end
+
+    local dayItems = {}
+    for i = 1, math.min(#dayList, 30) do
+        local day = dayList[i]
+        dayItems[#dayItems + 1] = { title = ru(ugonLog.dateLabel(day.date) .. "  —  " .. ugonLog.money(day.sum)),
+            desc = ru("Угонов: " .. day.count), h = 54 }
+    end
+    if #dayItems == 0 then dayItems[1] = { title = ru("Записей пока нет") } end
+    Ui.group(ru("По датам"), dayItems)
+
+    local last = {}
+    for i = #ugonLog.records, 1, -1 do
+        local rec = ugonLog.records[i]
+        if not ugonLog.filter or ugonLog.filter == rec.nick then
+            last[#last + 1] = { title = ru(ugonLog.carName(rec.model) .. "  —  " .. ugonLog.money(rec.amount)),
+                desc = ru(os.date("%d.%m %H:%M", rec.time) .. "  |  ") .. rec.nick, h = 54 }
+            if #last == 10 then break end
+        end
+    end
+    if #last > 0 then Ui.group(ru("Последние угоны"), last) end
+
+    Ui.group(ru("Логгер"), {
+        { kind = "switch", id = "ugon_panel", title = ru("Панель на экране"),
+          desc = ru("Цены сданных машин и сумма за сессию"), ptr = S.ugonPanel, h = 54 },
+        { kind = "combo", id = "ugon_side", title = ru("Сторона панели"), ptr = S.ugonPanelSide,
+          items = ugonLog.sideItems, count = 2 },
+        { kind = "switch", id = "ugon_diag", title = ru("Диагностика"),
+          desc = ru("config\\SofterRadmira_ugon_diag.log"), ptr = S.ugonDiag, h = 54 },
+        { title = ru("Удалить последнюю запись"), desc = ru("Текущего аккаунта, если посчиталось лишнее"), h = 54,
+          kind = "button", id = "ugon_del", label = ru("Удалить"), variant = "danger", bw = 110,
+          onClick = ugonLog.removeLast },
+        { title = ru("Добавить вручную"), desc = ru("Команда /ugonadd сумма") },
+    })
+end
+
+ugonLog.sideLabels = { u8(ru("Справа")), u8(ru("Слева")) }
+ugonLog.sideItems = imgui.new["const char*"][2](ugonLog.sideLabels)
+
+function ugonLog.command(arg)
+    local n = tonumber((tostring(arg):gsub("%s", "")))
+    if n and n > 0 and n <= 100000000 then
+        ugonLog.add(math.floor(n))
+    else
+        sampAddChatMessage("{FF3844}[ugon]{FFFFFF} " .. ru("Пример: /ugonadd 45000"), -1)
+    end
 end
 
 --================= Moto Catcher =================--
@@ -3283,8 +3918,13 @@ function metsearch.render(w)
 end
 
 svalka.showPage = function()
-    State.tab = TAB_SVALKA
-    State.window[0] = true
+    -- повторный ввод команды закрывает страницу, как в VoltSvalka
+    if State.window[0] and State.tab == TAB_SVALKA then
+        State.window[0] = false
+    else
+        State.tab = TAB_SVALKA
+        State.window[0] = true
+    end
 end
 
 local keyNames = { "INSERT", "F4", "HOME", "DELETE", "END" }
@@ -5161,6 +5801,12 @@ int FindClose(void* hFindFile);
     -- ------------------------------------------------------------------
     -- Интерфейс для хаба
     -- ------------------------------------------------------------------
+    function M.nameOf(model) -- UTF-8 или nil
+        for _, car in ipairs(state.cars) do
+            if car.id == model then return car.name end
+        end
+    end
+
     function M.whActive() return cfg.whOn[0] and next(state.wh) ~= nil end
 
     function M.setWh(v)
@@ -5314,7 +5960,15 @@ local function resetSettings()
     S.telegramAdmin[0] = DEFAULTS.TelegramAdmin
     S.metFound[0], S.metTime[0], S.metHold[0] = DEFAULTS.MetFound, DEFAULTS.MetSearchTime, DEFAULTS.MetHold
     S.ugonDelay[0] = DEFAULTS.UgonDelay
+    S.ugonPanel[0], S.ugonPanelSide[0], S.ugonDiag[0] = DEFAULTS.UgonPanel, DEFAULTS.UgonPanelSide, DEFAULTS.UgonDiag
     S.motoInterval[0] = DEFAULTS.MotoInterval
+    S.rainbow[0], S.rainbowSpeed[0] = DEFAULTS.Rainbow, DEFAULTS.RainbowSpeed
+    S.particles[0], S.round[0], S.glow[0] = DEFAULTS.Particles, DEFAULTS.Round, DEFAULTS.Glow
+    S.surface[0], S.shimmer[0] = DEFAULTS.Surface, DEFAULTS.Shimmer
+    Ui.applySurface(S.surface[0])
+    S.fontSize[0] = DEFAULTS.FontSize
+    S.fontFamily[0] = Ui.fontIndex(DEFAULTS.FontName)
+    Ui.applyFont()
     update_accent()
     save_config()
     Notifications.push("info", ru("Настройки"), ru("Настройки сброшены"))
@@ -5347,7 +6001,7 @@ local function renderHome(w)
         if item.enabled[0] then enabledSvalkaItems = enabledSvalkaItems + 1 end
     end
     local svalkaStatus = svalka.active[0] and ru("Метки включены")
-        or (svalka.loaded and (ru("Предметов выбрано: ") .. enabledSvalkaItems) or ru("Список предметов не загружен"))
+        or (ru("Предметов выбрано: ") .. enabledSvalkaItems)
     Ui.moduleCard("m_svalka", ru("Свалка"), ru("Метки предметов на свалке"), 12, svalka.active[0], svalkaStatus, w,
         svalka.toggle, svalka.showPage)
 
@@ -5708,44 +6362,18 @@ local function renderOhota(w)
     imgui.EndChild()
 end
 
-svalka.setCommand = function(key, buffer)
-    local command = ffi.string(buffer)
-    local current = svalka.settings[key]
-    if command == current then return end
-    if current ~= "" then sampUnregisterChatCommand(current) end
-    svalka.settings[key] = command
-    if command ~= "" then
-        if key == "cmd" then
-            sampRegisterChatCommand(command, svalka.showPage)
-        else
-            sampRegisterChatCommand(command, svalka.toggle)
-        end
+svalka.drawGroup = function(group)
+    Ui.label(ru(group.title))
+    for _, item in ipairs(group.items) do
+        if imgui.Checkbox(item.checkbox, item.enabled) then svalka.saveConfig() end
     end
-    svalka.requestSave()
-end
-
-svalka.loadNextTexture = function()
-    for _, item in ipairs(svalka.items) do
-        if item.image_base64 then
-            local png = svalka.decodeBase64(item.image_base64)
-            item.texture = imgui.CreateTextureFromFileInMemory(png, #png)
-            item.image_base64 = nil
-            return
-        end
-    end
+    imgui.Spacing()
 end
 
 svalka.render = function(w)
-    if not svalka.loaded then
-        Ui.group(ru("Свалка"), {
-            { title = ru("Список предметов недоступен"), desc = svalka.error or ru("Проверьте config\\svalka_items.json") },
-        })
-        return
-    end
-
     Ui.group(ru("Состояние"), {
         { kind = "custom", h = 70,
-          title = svalka.active[0] and ru("Поиск меток активен") or ru("Метки остановлены"),
+          title = svalka.active[0] and ru("ВХ активен") or ru("ВХ выключен"),
           desc = ru("Отображение выбранных предметов на свалке"),
           draw = function(x, y, wd, h)
               imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 132, y + (h - 34) * 0.5))
@@ -5756,124 +6384,269 @@ svalka.render = function(w)
           end },
     })
 
-    Ui.group(ru("Оформление меток"), {
-        { kind = "custom", title = ru("Толщина линии"), desc = ru("Ширина линии до предмета"),
-          draw = function(x, y, wd, h)
-              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 120, y + (h - 22) * 0.5))
-              imgui.PushItemWidth(120)
-              if imgui.InputInt("##svalka_thickness", svalka.thickness, 0, 0) then
-                  svalka.settings.sizetr = svalka.thickness[0]
-                  svalka.requestSave()
-              end
-              imgui.PopItemWidth()
-          end },
-        { kind = "custom", title = ru("Цвет линии"), desc = ru("Цвет соединения с предметом"),
-          draw = function(x, y, wd, h)
-              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
-              imgui.PushItemWidth(150)
-              if imgui.Combo("##svalka_line_color", svalka.lineColor, svalka.colorsConst, #svalka.colors) then
-                  svalka.settings.colortr = svalka.lineColor[0]
-                  svalka.requestSave()
-              end
-              imgui.PopItemWidth()
-          end },
-        { kind = "custom", title = ru("Цвет подписи"), desc = ru("Цвет названия и расстояния"),
-          draw = function(x, y, wd, h)
-              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
-              imgui.PushItemWidth(150)
-              if imgui.Combo("##svalka_text_color", svalka.textColor, svalka.colorsConst, #svalka.colors) then
-                  svalka.settings.colortx = svalka.textColor[0]
-                  svalka.requestSave()
-              end
-              imgui.PopItemWidth()
-          end },
+    Ui.group(ru("Помощь"), {
+        { kind = "button", id = "svalka_prices", title = ru("Цены предметов"),
+          desc = ru("Мини-окно с ценами, команда /svprice"),
+          label = ru("Цены"), variant = "accent", onClick = svalka.togglePrices },
     })
 
-    Ui.group(ru("Команды"), {
-        { kind = "custom", title = ru("Открыть страницу"), desc = ru("Команда для перехода к модулю в Hub"),
-          draw = function(x, y, wd, h)
-              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
-              imgui.PushItemWidth(150)
-              if imgui.InputText("##svalka_open_command", svalka.openCommand, ffi.sizeof(svalka.openCommand)) then
-                  svalka.setCommand("cmd", svalka.openCommand)
-              end
-              imgui.PopItemWidth()
-          end },
-        { kind = "custom", title = ru("Переключить метки"), desc = ru("Команда для запуска и остановки"),
-          draw = function(x, y, wd, h)
-              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
-              imgui.PushItemWidth(150)
-              if imgui.InputText("##svalka_toggle_command", svalka.toggleCommand, ffi.sizeof(svalka.toggleCommand)) then
-                  svalka.setCommand("cmdact", svalka.toggleCommand)
-              end
-              imgui.PopItemWidth()
-          end },
-    })
-
-    Ui.label(ru("Список предметов"))
-    svalka.loadNextTexture()
-    imgui.BeginChild("##svalka_items", ImVec2(0, 270), true)
-    for _, item in ipairs(svalka.items) do
-        if imgui.Checkbox(item.checkbox_id, item.enabled) then
-            svalka.whobjects[item.key] = item.enabled[0]
-            svalka.requestSave()
-        end
-        imgui.SameLine(nil, 10)
-        if item.texture then
-            imgui.Image(item.texture, ImVec2(46, 46))
-        else
-            imgui.Dummy(ImVec2(46, 46))
-        end
-        imgui.SameLine(nil, 10)
-        imgui.BeginGroup()
-        imgui.TextWrapped("%s", item.item_name)
-        imgui.TextDisabled(u8(ru("Модель: ") .. tostring(item.model_id)))
-        imgui.EndGroup()
-        imgui.Separator()
+    local half = (w - 8) * 0.5
+    if Ui.button("svalka_all_on", ru("Включить всё"), half, 30) then
+        for _, page in ipairs(svalka.pages) do svalka.setItems(page.groups, true) end
     end
-    imgui.EndChild()
+    imgui.SameLine(nil, 8)
+    if Ui.button("svalka_all_off", ru("Выключить всё"), half, 30) then
+        for _, page in ipairs(svalka.pages) do svalka.setItems(page.groups, false) end
+    end
+    imgui.Dummy(ImVec2(w, 8))
+
+    Ui.label(ru("Категории"))
+    local third = (w - 16) / 3
+    for i, page in ipairs(svalka.pages) do
+        if (i - 1) % 3 ~= 0 then imgui.SameLine(nil, 8) end
+        if Ui.button("svalka_page" .. i, ru(page.name), third, 30, svalka.page == i and "accent" or "default") then
+            svalka.page = i
+        end
+    end
+    imgui.Dummy(ImVec2(w, 8))
+
+    local page = svalka.pages[svalka.page]
+    if Ui.button("svalka_page_on", ru("Выбрать всю категорию"), half, 28) then
+        svalka.setItems(page.groups, true)
+    end
+    imgui.SameLine(nil, 8)
+    if Ui.button("svalka_page_off", ru("Снять категорию"), half, 28) then
+        svalka.setItems(page.groups, false)
+    end
+    imgui.Dummy(ImVec2(w, 8))
+
+    imgui.Columns(2, "##svalka_cols", false)
+    for column = 1, 2 do
+        for _, group in ipairs(page.groups) do
+            if group.column == column then svalka.drawGroup(group) end
+        end
+        imgui.NextColumn()
+    end
+    imgui.Columns(1)
+    imgui.Dummy(ImVec2(w, 8))
+
+    Ui.group(ru("Настройки отображения"), {
+        { kind = "custom", title = ru("Толщина линии"), desc = ru("Толщина трейсера до предмета"),
+          draw = function(x, y, wd, h)
+              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
+              imgui.PushItemWidth(150)
+              if imgui.SliderInt("##svalka_thickness", svalka.thickness, 1, 5) then svalka.saveConfig() end
+              imgui.PopItemWidth()
+          end },
+        { kind = "custom", title = ru("Цвет линий"), desc = ru("Цвет трейсеров"),
+          draw = function(x, y, wd, h)
+              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
+              imgui.PushItemWidth(150)
+              if imgui.Combo("##svalka_line_color", svalka.lineColor, svalka.colorsConst, #svalka.colorNames) then
+                  svalka.saveConfig()
+              end
+              imgui.PopItemWidth()
+          end },
+        { kind = "custom", title = ru("Цвет текста"), desc = ru("Цвет названий и расстояния"),
+          draw = function(x, y, wd, h)
+              imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
+              imgui.PushItemWidth(150)
+              if imgui.Combo("##svalka_text_color", svalka.textColor, svalka.colorsConst, #svalka.colorNames) then
+                  svalka.saveConfig()
+              end
+              imgui.PopItemWidth()
+          end },
+        { title = ru("Команда"), desc = ru("/") .. svalka.command .. ru(" — открыть или закрыть страницу Свалки") },
+    })
+
+    imgui.TextDisabled("Бесплатный бот | Telegram: t.me/softerradmira")
 end
+
+-- Справка по ценам: { "Предмет", "цена", "примечание" }
+svalka.pricesOpen = imgui.new.bool(false)
+svalka.prices = {
+    { "Техника", {
+        { "Телефон Brick 3310", "3.000 р." },
+        { "Телефон Brick", "9.000 - 14.000 р." },
+        { "Телефон Galaxy", "12.000 - 22.000 р." },
+        { "Телефон Orange", "33.000 - 40.000 р." },
+        { "Ноутбук", "52.000 р.", "всегда" },
+        { "Ноутбук Apple", "41.000 - 72.000 р." },
+        { "Системный блок", "9.000 - 16.000 р." },
+        { "Телевизор", "22.000 р.", "всегда" },
+        { "Разбитый телевизор", "7.000 р.", "всегда, так же и для крафта" },
+        { "Гироскутер", "40.000 р.", "всегда" },
+        { "Спутник", "60.000 р.", "всегда" },
+        { "Игровая консоль (20.000 р.)", "25.000 - 40.000 р.", "антиквар до 40.000 р., игрокам дороже для крафта ЗАЗ 4" },
+    } },
+    { "Запчасти и авто", {
+        { "Старое сиденье", "3.000 - 5.000 р." },
+        { "Чёрное сиденье", "7.000 - 12.000 р." },
+        { "Гоночное сиденье", "13.000 - 21.000 р." },
+        { "Руль ВАЗ 2101", "4.000 - 7.000 р." },
+        { "Руль Nissan GT-R", "19.000 - 31.000 р." },
+        { "Руль Mercedes AMG", "21.000 - 37.000 р." },
+        { "Запчасти к рулю AMG", "200.000 - 500.000 р." },
+        { "Диски", "25.000 - 44.000 р." },
+        { "Колесо", "до 50.000 р." },
+        { "Лобовое стекло", "до 50.000 р." },
+        { "Аккумулятор", "до 50.000 р." },
+        { "Двигатель", "до 30.000 р." },
+        { "Сварка", "до 50.000 р." },
+        { "Инструменты", "до 100.000 р." },
+    } },
+    { "Монеты и драгоценности", {
+        { "Золотой рубль", "35.000 - 52.000 р." },
+        { "Золотые два рубля", "41.000 - 70.000 р." },
+        { "Золотой червонец", "62.000 - 108.000 р." },
+        { "Золотые пятьдесят", "101.000 - 179.000 р." },
+        { "Золотые серьги (500.000 р.)", "600.000 - 1.400.000 р." },
+        { "Бриллиант (1.000.000 р.)", "1.100.000 - 1.800.000 р." },
+        { "Мешочек для драгоценностей (100.000 р.)", "разная",
+          "можно открыть: деньги (10.000 р.), любые монеты, драгоценности" },
+    } },
+    { "Разное", {
+        { "Фиолетовый кристалл", "7.000 р." },
+        { "Зелёный кристалл", "8.000 р." },
+        { "Синий кристалл", "9.000 р." },
+        { "Красный кристалл", "10.000 р." },
+        { "Станок", "11.000 - 16.000 р." },
+        { "Сейф", "15.000 - 26.000 р." },
+        { "Сломанный банкомат", "15.000 - 25.000 р." },
+        { "Отмычки", "2.000 - 3.000 р." },
+        { "Мини машинки", "4.000 р.", "всегда" },
+        { "Химия", "3.200 р." },
+        { "Тряпка", "3.000 р.", "используется для крафта запчастей" },
+        { "Кейс \"Форсаж\" (10.000 р.)", "55.000 р." },
+        { "Ключ от кейса (100.000 р.)", "2.000.000 - 3.000.000 р.", "продажа игрокам" },
+    } },
+}
+
+svalka.togglePrices = function()
+    svalka.pricesOpen[0] = not svalka.pricesOpen[0]
+end
+
+imgui.OnFrame(
+    function() return svalka.pricesOpen[0] and not isPauseMenuActive() end,
+    function(frame)
+        frame.HideCursor = false
+        local display = imgui.GetIO().DisplaySize
+        imgui.SetNextWindowSize(ImVec2(440, 460), Cond.FirstUseEver)
+        imgui.SetNextWindowPos(ImVec2(display.x - 460, display.y * 0.5 - 230), Cond.FirstUseEver)
+        imgui.PushStyleColor(imgui.Col.WindowBg, ImVec4(P.bg[1], P.bg[2], P.bg[3], S.opacity[0]))
+        imgui.PushStyleColor(imgui.Col.TitleBg, ImVec4(P.card[1], P.card[2], P.card[3], 1))
+        imgui.PushStyleColor(imgui.Col.TitleBgActive, ImVec4(P.card[1], P.card[2], P.card[3], 1))
+        if imgui.Begin("Цены свалки##svalka_prices", svalka.pricesOpen, imgui.WindowFlags.NoCollapse) then
+            for _, section in ipairs(svalka.prices) do
+                if imgui.CollapsingHeader(section[1], imgui.TreeNodeFlags.DefaultOpen) then
+                    imgui.Columns(2, "##prices_" .. section[1], false)
+                    imgui.SetColumnWidth(0, 225)
+                    for _, row in ipairs(section[2]) do
+                        imgui.TextWrapped("%s", row[1])
+                        imgui.NextColumn()
+                        imgui.TextColored(ImVec4(P.success[1], P.success[2], P.success[3], 1), row[2])
+                        if row[3] then
+                            imgui.PushStyleColor(imgui.Col.Text, ImVec4(P.muted[1], P.muted[2], P.muted[3], 1))
+                            imgui.TextWrapped("%s", row[3])
+                            imgui.PopStyleColor(1)
+                        end
+                        imgui.NextColumn()
+                    end
+                    imgui.Columns(1)
+                end
+            end
+        end
+        imgui.End()
+        imgui.PopStyleColor(3)
+    end
+)
 
 local function renderInterface(w)
     local presets = {
-        { 0.92, 0.16, 0.22 }, { 1.00, 0.30, 0.15 }, { 0.80, 0.08, 0.35 },
+        { 0.92, 0.16, 0.22 }, { 1.00, 0.30, 0.15 }, { 0.98, 0.74, 0.18 }, { 0.30, 0.78, 0.50 },
+        { 0.10, 0.78, 0.72 }, { 0.25, 0.55, 1.00 }, { 0.58, 0.30, 0.95 }, { 0.80, 0.08, 0.35 },
         { 1.00, 0.45, 0.50 }, { 0.90, 0.90, 0.92 },
-        { 0.58, 0.30, 0.95 },
+    }
+    local presetNames = {
+        ru("Рубин"), ru("Закат"), ru("Золото"), ru("Мята"), ru("Бирюза"),
+        ru("Океан"), ru("Фиолет"), ru("Малина"), ru("Коралл"), ru("Серебро"),
     }
 
-    Ui.group(ru("Внешний вид"), {
-        { kind = "sliderf", id = "opacity", title = ru("Прозрачность окна"), desc = ru("Общая прозрачность меню"),
-          ptr = S.opacity, mn = 0.3, mx = 1.0, fmt = "%.2f" },
-        { kind = "custom", title = ru("Цвет интерфейса"), desc = ru("Выберите основной цвет меню"), draw = function(x, y, wd, h)
+    Ui.group(ru("Предпросмотр"), {
+        { kind = "custom", h = 84, draw = Ui.preview },
+    })
+
+    Ui.group(ru("Цвет интерфейса"), {
+        { kind = "custom", title = ru("Цветовая тема"), desc = ru("Готовые цвета — наведите для названия"), draw = function(x, y, wd, h)
             local dl = imgui.GetWindowDrawList()
             local swSize = 28
-            local sx = x + wd - 16 - 150 - 14 - (#presets * (swSize + 4))
+            local sx = x + wd - 16 - (#presets * (swSize + 4) - 4)
             for i, preset in ipairs(presets) do
                 imgui.SetCursorScreenPos(ImVec2(sx + (i - 1) * (swSize + 4), y + (h - swSize) * 0.5))
                 local p = imgui.GetCursorScreenPos()
                 imgui.InvisibleButton("##preset" .. i, ImVec2(swSize, swSize))
                 local hovered = imgui.IsItemHovered()
                 local cx, cy = p.x + swSize * 0.5, p.y + swSize * 0.5
-                dl:AddCircleFilled(ImVec2(cx, cy), swSize * 0.34, u32(preset), 24)
-                if hovered then dl:AddCircle(ImVec2(cx, cy), swSize * 0.42, u32(P.text, 0.6), 28, 1) end
-                local selected = math_abs(preset[1] - S.accent[0]) < 0.01
+                dl:AddCircleFilled(ImVec2(cx, cy), swSize * (hovered and 0.38 or 0.34), u32(preset), 24)
+                if hovered then
+                    dl:AddCircle(ImVec2(cx, cy), swSize * 0.45, u32(P.text, 0.6), 28, 1)
+                    imgui.SetTooltip(u8(presetNames[i]))
+                end
+                local selected = not S.rainbow[0]
+                             and math_abs(preset[1] - S.accent[0]) < 0.01
                              and math_abs(preset[2] - S.accent[1]) < 0.01
                              and math_abs(preset[3] - S.accent[2]) < 0.01
-                if selected then dl:AddCircle(ImVec2(cx, cy), swSize * 0.47, u32(P.text), 28, 1.5) end
+                if selected then dl:AddCircle(ImVec2(cx, cy), swSize * 0.5, u32(P.text), 28, 1.5) end
                 if imgui.IsItemClicked() then
                     S.accent[0], S.accent[1], S.accent[2] = preset[1], preset[2], preset[3]
+                    S.rainbow[0] = false
                     update_accent()
                     markDirty()
                 end
             end
-            imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 150, y + (h - 22) * 0.5))
-            imgui.PushItemWidth(150)
+        end },
+        { kind = "custom", title = ru("Свой цвет"), desc = ru("Точная настройка оттенка"), draw = function(x, y, wd, h)
+            imgui.SetCursorScreenPos(ImVec2(x + wd - 16 - 190, y + (h - 22) * 0.5))
+            imgui.PushItemWidth(190)
             if imgui.ColorEdit3("##custom", S.accent) then
+                S.rainbow[0] = false
                 update_accent()
                 markDirty()
             end
             imgui.PopItemWidth()
         end },
+        { kind = "switch", id = "rainbow", title = ru("Переливание цвета"), desc = ru("Акцент плавно меняет оттенок"), ptr = S.rainbow },
+        { kind = "slider", id = "rainbowspeed", title = ru("Скорость переливания"), desc = ru("От медленной до быстрой"),
+          ptr = S.rainbowSpeed, mn = 1, mx = 10, fmt = "%d" },
+    })
+
+    Ui.group(ru("Окно"), {
+        { kind = "sliderf", id = "opacity", title = ru("Прозрачность окна"), desc = ru("Общая прозрачность меню"),
+          ptr = S.opacity, mn = 0.3, mx = 1.0, fmt = "%.2f" },
+        { kind = "combo", id = "surface", title = ru("Стиль фона"), desc = ru("Оттенок окна и карточек"),
+          ptr = S.surface, items = Ui.surfItems, count = #Ui.surfNames, cw = 170,
+          onChange = function() Ui.applySurface(S.surface[0]) end },
+        { kind = "slider", id = "round", title = ru("Скругление углов"), desc = ru("От строгих до мягких форм"),
+          ptr = S.round, mn = 0, mx = 24, fmt = "%d px" },
+        { kind = "sliderf", id = "glow", title = ru("Свечение"), desc = ru("Сияние кнопок и логотипа"),
+          ptr = S.glow, mn = 0.0, mx = 1.5, fmt = "%.2f" },
+    })
+
+    if Ui.fontItems then
+        Ui.group(ru("Шрифт"), {
+            { kind = "combo", id = "fontfamily", title = ru("Шрифт интерфейса"), desc = ru("Семейство шрифтов, найденных в Windows"),
+              ptr = S.fontFamily, items = Ui.fontItems, count = #Ui.fontNames, cw = 170,
+              onChange = function() Ui.applyFont() end },
+            { kind = "slider", id = "fontsize", title = ru("Размер шрифта"), desc = ru("Масштаб текста во всём меню"),
+              ptr = S.fontSize, mn = 80, mx = 125, fmt = "%d%%",
+              onChange = function() Ui.applyFont() end },
+        })
+    end
+
+    Ui.group(ru("Анимация"), {
+        { kind = "switch", id = "shimmer", title = ru("Бегущий блик"), desc = ru("Световой отблеск по верхней кромке окна"), ptr = S.shimmer },
+        { kind = "combo", id = "particles", title = ru("Частицы фона"), desc = ru("Лёгкие огоньки, плывущие вверх"),
+          ptr = S.particles, items = Ui.partItems, count = #Ui.partNames, cw = 170 },
     })
 
     Ui.group(ru("Интерфейс HUD"), {
@@ -5889,7 +6662,7 @@ local function renderScript(w)
         { title = ru("Команды"), desc = ru("/sfradmira — меню, /fb — рыбалка, /truck — дальнобойщик") },
         { title = ru("Поезд"), desc = ru("/msh — переключить, /train — открыть страницу поезда") },
         { title = "\206\245\238\242\224", desc = "/les - \238\242\234\240\251\242\252 \241\242\240\224\237\232\246\243, /ohota - \239\229\240\229\234\235\254\247\232\242\252 \236\238\228\243\235\252" },
-        { title = ru("Свалка"), desc = ru("/") .. svalka.settings.cmd .. ru(" — страница, /") .. svalka.settings.cmdact .. ru(" — включить или выключить метки") },
+        { title = ru("Свалка"), desc = ru("/") .. svalka.command .. ru(" — открыть страницу Свалки") },
         { title = ru("Кейсы"), desc = ru("/case — открыть страницу автопокупки кейсов") },
         { title = ru("SIM-карта"), desc = ru("/ezsim — включить или выключить перебор номеров") },
         { title = ru("Металлоискатель"), desc = ru("/met — старт/стоп, /metp — угол зоны, /metclear — сброс зоны") },
@@ -5991,15 +6764,15 @@ local function renderSidebar(winPos)
     local dl = imgui.GetWindowDrawList()
     local px, py = winPos.x + SB_X, winPos.y + SB_X
 
-    dl:AddRectFilled(ImVec2(px, py), ImVec2(px + SB_W, py + H - SB_X * 2), u32(P.card, 0.92), 14)
+    dl:AddRectFilled(ImVec2(px, py), ImVec2(px + SB_W, py + H - SB_X * 2), u32(P.card, 0.92), Ui.r(14))
     dl:AddRectFilledMultiColor(ImVec2(px + 1, py + 1), ImVec2(px + SB_W - 1, py + 150),
         u32(P.accent, 0.10), u32(P.accent, 0.10), u32(P.accent, 0), u32(P.accent, 0))
-    dl:AddRect(ImVec2(px, py), ImVec2(px + SB_W, py + H - SB_X * 2), u32(P.border, 0.8), 14, nil, 1)
+    dl:AddRect(ImVec2(px, py), ImVec2(px + SB_W, py + H - SB_X * 2), u32(P.border, 0.8), Ui.r(14), nil, 1)
 
     dragArea("##drag_logo", SB_X, SB_X, SB_W, 66, winPos)
     local lx, ly = px + 14, py + 14
     for i = 6, 1, -1 do
-        dl:AddRect(ImVec2(lx - i, ly - i), ImVec2(lx + 36 + i, ly + 36 + i), u32(P.accent, 0.03 * (7 - i)), 10 + i, nil, 1.5)
+        dl:AddRect(ImVec2(lx - i, ly - i), ImVec2(lx + 36 + i, ly + 36 + i), u32(P.accent, 0.03 * S.glow[0] * (7 - i)), 10 + i, nil, 1.5)
     end
     dl:AddRectFilled(ImVec2(lx, ly), ImVec2(lx + 36, ly + 36), u32(P.accent, 0.22), 10)
     if hubLogoTexture then
@@ -6035,7 +6808,7 @@ local function renderSidebar(winPos)
                 u32(P.accent, 0.30), u32(P.accent, 0.06), u32(P.accent, 0.06), u32(P.accent, 0.30))
             dl:AddRectFilled(ImVec2(x1, y1 + (rowH - 16) * 0.5), ImVec2(x1 + 3, y2 - (rowH - 16) * 0.5), u32(P.accent), 2)
         elseif hovered then
-            dl:AddRectFilled(ImVec2(x1, y1), ImVec2(x2, y2), u32(P.cardHi, 0.6), 10)
+            dl:AddRectFilled(ImVec2(x1, y1), ImVec2(x2, y2), u32(P.cardHi, 0.6), Ui.r(10))
         end
         local col = active and P.text or (hovered and P.text or P.muted)
         drawNavIcon(dl, tab[3], x1 + 24, y1 + rowH * 0.5, active and P.accent or col)
@@ -6173,6 +6946,7 @@ local function renderTopbar(winPos, winSize)
 end
 
 local function renderMain()
+    Ui.tickAccent()
     local display = imgui.GetIO().DisplaySize
     imgui.SetNextWindowSize(ImVec2(W, H), Cond.Always)
     if State.dragPos then
@@ -6184,7 +6958,7 @@ local function renderMain()
     imgui.PushStyleColor(imgui.Col.WindowBg, ImVec4(0, 0, 0, 0))
     imgui.PushStyleColor(imgui.Col.Border, ImVec4(0, 0, 0, 0))
     imgui.PushStyleColor(imgui.Col.ChildBg, ImVec4(0, 0, 0, 0))
-    imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, 16)
+    imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, Ui.r(16))
     imgui.PushStyleVarFloat(imgui.StyleVar.WindowBorderSize, 0)
     imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, ImVec2(0, 0))
 
@@ -6196,12 +6970,15 @@ local function renderMain()
     local winSize = imgui.GetWindowSize()
     local dl = imgui.GetWindowDrawList()
 
-    dl:AddRectFilled(winPos, ImVec2(winPos.x + winSize.x, winPos.y + winSize.y), u32(P.bg, S.opacity[0]), 16)
+    dl:AddRectFilled(winPos, ImVec2(winPos.x + winSize.x, winPos.y + winSize.y), u32(P.bg, S.opacity[0]), Ui.r(16))
     dl:AddRectFilledMultiColor(ImVec2(winPos.x + 2, winPos.y + 2), ImVec2(winPos.x + winSize.x - 2, winPos.y + 160),
         u32(P.accent, 0.07 * S.opacity[0]), u32(P.accent, 0.03 * S.opacity[0]), u32(P.accent, 0), u32(P.accent, 0))
-    dl:AddRect(winPos, ImVec2(winPos.x + winSize.x, winPos.y + winSize.y), u32(P.border, 0.8), 16, nil, 1)
+    dl:AddRect(winPos, ImVec2(winPos.x + winSize.x, winPos.y + winSize.y), u32(P.border, 0.8), Ui.r(16), nil, 1)
     dl:AddRectFilledMultiColor(ImVec2(winPos.x + 20, winPos.y), ImVec2(winPos.x + winSize.x - 20, winPos.y + 2),
         u32(P.accent, 0), u32(P.accent, 1), u32(P.accent, 1), u32(P.accent, 0))
+
+    Ui.drawParticles(dl, winPos.x, winPos.y, winSize.x, winSize.y)
+    Ui.drawShimmer(dl, winPos.x, winPos.y, winSize.x)
 
     renderSidebar(winPos)
     renderTopbar(winPos, winSize)
@@ -6384,6 +7161,17 @@ imgui.OnFrame(
 )
 
 imgui.OnFrame(
+    function()
+        return S.ugonPanel[0] and (ugon.armed or ugonLog.hackAt ~= nil or #ugonLog.session > 0)
+            and not isPauseMenuActive()
+    end,
+    function(frame)
+        frame.HideCursor = true
+        ugonLog.renderPanel()
+    end
+)
+
+imgui.OnFrame(
     function() return Ohota.enabled and #ohotaTextQueue > 0 and not isPauseMenuActive() end,
     function(frame)
         frame.HideCursor = true
@@ -6416,14 +7204,43 @@ imgui.OnInitialize(function()
     local cyrillic = fonts:GetGlyphRangesCyrillic()
 
     local function load(path, size)
+        if not doesFileExist(path) then return end
         local ok, f = pcall(function() return fonts:AddFontFromFileTTF(path, size, nil, cyrillic) end)
         if ok and f then return f end
     end
 
-    Fonts.body      = load(winFonts .. "segoeui.ttf",  15) or load(winFonts .. "arial.ttf",  15) or fonts:AddFontDefault()
-    Fonts.bold      = load(winFonts .. "segoeuib.ttf", 15) or load(winFonts .. "arialbd.ttf", 15) or Fonts.body
-    Fonts.smallBold = load(winFonts .. "segoeuib.ttf", 12) or load(winFonts .. "arialbd.ttf", 12) or Fonts.body
-    Fonts.heading   = load(winFonts .. "segoeuib.ttf", 20) or Fonts.body
+    local families = {
+        { "Segoe UI", "segoeui.ttf", "segoeuib.ttf" },
+        { "Arial", "arial.ttf", "arialbd.ttf" },
+        { "Tahoma", "tahoma.ttf", "tahomabd.ttf" },
+        { "Verdana", "verdana.ttf", "verdanab.ttf" },
+        { "Calibri", "calibri.ttf", "calibrib.ttf" },
+        { "Trebuchet MS", "trebuc.ttf", "trebucbd.ttf" },
+        { "Consolas", "consola.ttf", "consolab.ttf" },
+        { "Comic Sans", "comic.ttf", "comicbd.ttf" },
+    }
+    Fonts.sets = {}
+    for _, fam in ipairs(families) do
+        local reg, bld = winFonts .. fam[2], winFonts .. fam[3]
+        local body = load(reg, 15)
+        if body then
+            Fonts.sets[#Fonts.sets + 1] = {
+                name = fam[1], body = body,
+                bold = load(bld, 15) or body,
+                smallBold = load(bld, 12) or load(reg, 12) or body,
+                heading = load(bld, 20) or load(reg, 20) or body,
+            }
+        end
+    end
+    if #Fonts.sets == 0 then
+        local d = fonts:AddFontDefault()
+        Fonts.sets[1] = { name = "Default", body = d, bold = d, smallBold = d, heading = d }
+    end
+    Ui.fontNames = {}
+    for i, set in ipairs(Fonts.sets) do Ui.fontNames[i] = set.name end
+    Ui.fontItems = imgui.new["const char*"][#Ui.fontNames](Ui.fontNames)
+    S.fontFamily[0] = Ui.fontIndex(cs.FontName)
+    Ui.applyFont()
 
     imgui.SwitchContext()
     local style = imgui.GetStyle()
@@ -6457,7 +7274,6 @@ svalka.updater = {
     rawUrl = "https://raw.githubusercontent.com/lunguvictor/SofterRadmiraHub/",
     status = require("moonloader").download_status,
     apiTempPath = getWorkingDirectory() .. "\\SofterRadmiraHub.commit.tmp",
-    configTempPath = svalka.configPath .. ".download.tmp",
     tempPath = getWorkingDirectory() .. "\\SofterRadmiraHub.update.tmp",
     targetPath = nil,
     inProgress = false,
@@ -6478,12 +7294,11 @@ local function failHubUpdate(message, logMessage)
     svalka.updater.inProgress = false
     svalka.updater.message = ru(message)
     os.remove(svalka.updater.apiTempPath)
-    os.remove(svalka.updater.configTempPath)
     os.remove(svalka.updater.tempPath)
     print("[SofterRadmira Hub] " .. logMessage)
 end
 
-local function downloadHubScript(commitSha, configWasInstalled)
+local function downloadHubScript(commitSha)
     svalka.updater.message = ru("Загрузка коммита ") .. commitSha:sub(1, 7)
     local updateUrl = svalka.updater.rawUrl .. commitSha .. "/SofterRadmiraHub.lua"
     downloadUrlToFile(updateUrl, svalka.updater.tempPath, function(id, status)
@@ -6519,10 +7334,6 @@ local function downloadHubScript(commitSha, configWasInstalled)
                 os.remove(svalka.updater.tempPath)
                 svalka.updater.inProgress = false
                 svalka.updater.message = ru("Установлен актуальный файл")
-                if configWasInstalled then
-                    sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. ru("Список Svalka загружен. Перезапуск Hub..."), -1)
-                    thisScript():reload()
-                end
                 return
             end
 
@@ -6537,62 +7348,6 @@ local function downloadHubScript(commitSha, configWasInstalled)
     end)
 end
 
-local function downloadSvalkaConfig(commitSha)
-    local function continueWithoutConfig(logMessage)
-        os.remove(svalka.updater.configTempPath)
-        svalka.updater.message = ru("Не удалось загрузить JSON списка Svalka")
-        print("[SofterRadmira Hub] " .. logMessage)
-        downloadHubScript(commitSha, false)
-    end
-
-    svalka.updater.message = ru("Загрузка списка Svalka...")
-    local configUrl = svalka.updater.rawUrl .. commitSha .. "/config/svalka_items.json"
-    downloadUrlToFile(configUrl, svalka.updater.configTempPath, function(id, status)
-        if not svalka.updater.inProgress then return end
-        if status ~= svalka.updater.status.STATUS_ENDDOWNLOADDATA then return end
-
-        lua_thread.create(function()
-            wait(0)
-            if not svalka.updater.inProgress then return end
-
-            local configFile = openHubUpdateFile(svalka.updater.configTempPath)
-            if not configFile then
-                if not svalka.updater.inProgress then return end
-                continueWithoutConfig("Failed to read downloaded Svalka JSON")
-                return
-            end
-            local configContents = configFile:read("*a")
-            configFile:close()
-
-            local ok, configData = pcall(decodeJson, configContents)
-            if not ok or type(configData) ~= "table" or type(configData.items) ~= "table" then
-                continueWithoutConfig("GitHub Svalka JSON is invalid or missing")
-                return
-            end
-            for _, item in ipairs(configData.items) do
-                if type(item) ~= "table" or item.model_id == nil or type(item.item_name) ~= "string" then
-                    continueWithoutConfig("GitHub Svalka JSON contains an invalid item")
-                    return
-                end
-            end
-
-            local existingConfig = io.open(svalka.configPath, "rb")
-            if existingConfig then
-                existingConfig:close()
-                os.remove(svalka.updater.configTempPath)
-                downloadHubScript(commitSha, true)
-                return
-            end
-
-            if ffi.C.MoveFileExA(svalka.updater.configTempPath, svalka.configPath, 1) == 0 then
-                continueWithoutConfig("Failed to install downloaded Svalka JSON")
-                return
-            end
-            downloadHubScript(commitSha, true)
-        end)
-    end)
-end
-
 svalka.checkUpdate = function()
     if svalka.updater.inProgress then return end
     svalka.updater.inProgress = true
@@ -6600,7 +7355,6 @@ svalka.checkUpdate = function()
     svalka.updater.message = ru("Проверка GitHub...")
     svalka.updater.targetPath = thisScript().path
     os.remove(svalka.updater.apiTempPath)
-    os.remove(svalka.updater.configTempPath)
     os.remove(svalka.updater.tempPath)
 
     local nonce = tostring(os.time()) .. tostring(getGameTimer())
@@ -6630,13 +7384,7 @@ svalka.checkUpdate = function()
                 return
             end
 
-            local configFile = io.open(svalka.configPath, "rb")
-            if configFile then
-                configFile:close()
-                downloadHubScript(commitSha, false)
-            else
-                downloadSvalkaConfig(commitSha)
-            end
+            downloadHubScript(commitSha)
         end)
     end)
 end
@@ -6687,19 +7435,17 @@ function main()
     sampRegisterChatCommand("school", shkola.toggle)
     sampRegisterChatCommand("ezsim", ezsim.toggle)
     sampRegisterChatCommand("ugon", ugon.arm)
+    sampRegisterChatCommand("ugonadd", ugonLog.command)
     sampRegisterChatCommand("moto", moto.toggle)
     sampRegisterChatCommand("met", metsearch.toggle)
     sampRegisterChatCommand("metp", metsearch.addPoint)
     sampRegisterChatCommand("metclear", metsearch.clear)
     sampRegisterChatCommand("metdebug", metsearch.toggleDebug)
     RadmirCars.init()
-    if svalka.settings.cmd ~= "" then sampRegisterChatCommand(svalka.settings.cmd, svalka.showPage) end
-    if svalka.settings.cmdact ~= "" then sampRegisterChatCommand(svalka.settings.cmdact, svalka.toggle) end
+    sampRegisterChatCommand(svalka.command, svalka.showPage)
+    sampRegisterChatCommand("svprice", svalka.togglePrices)
 
-    sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. ru("Hub запущен 6.1 . Меню: ") .. keyNames[S.menuKey[0] + 1] .. ru(" или /sfradmira"), -1)
-    if not svalka.loaded then
-        sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. (svalka.error or ru("Список Svalka недоступен")), -1)
-    end
+    sampAddChatMessage("{FF3844}[SofterRadmira] {FFFFFF}" .. ru("Hub запущен 6.2 . Меню: ") .. keyNames[S.menuKey[0] + 1] .. ru(" или /sfradmira"), -1)
     if S.autoUpdate[0] then
         svalka.checkUpdate()
     end
@@ -6711,7 +7457,6 @@ function main()
             svalka.updater.inProgress = false
             svalka.updater.message = ru("Не удалось получить обновление за 30 секунд")
             os.remove(svalka.updater.apiTempPath)
-            os.remove(svalka.updater.configTempPath)
             os.remove(svalka.updater.tempPath)
             print("[SofterRadmira Hub] GitHub update download timed out")
         end
@@ -6733,31 +7478,24 @@ function main()
 
         if Ohota.enabled then
             local chars = {}
-            if Ohota.wh[0] or Ohota.clear[0] or Ohota.aim[0] or Ohota.tracers[0] then
+            if Ohota.wh[0] or Ohota.dead[0] or Ohota.clear[0] or Ohota.aim[0] or Ohota.tracers[0] then
                 chars = getAllChars()
             end
             ohotaCleanStillAnimals(chars)
             ohotaUpdateAim(chars)
             ohotaUpdateDeadAnimals(chars)
-            if animalPickupFinished then
-                ohotaClearNearestDeadAnimal()
-                animalPickupFinished = false
-            end
             ohotaDrawAnimals(chars)
             ohotaDrawTracers(chars)
         end
 
         if dirty and os.clock() - lastSave > 1 then save_config() end
         if ohotaDirty and os.clock() - ohotaLastSave > 1 then saveOhotaConfig() end
-        if svalka.saveTime and os.clock() >= svalka.saveTime then
-            svalka.saveTime = nil
-            svalka.saveConfig()
-        end
 
         RadmirCars.update()
         caseCatcher.update()
         ezsim.update()
         moto.update()
+        ugonLog.update()
 
         if hotkeyAvailable() and isKeyDown(vkeys.VK_CONTROL) and wasKeyPressed(vkeys.VK_B) then
             State.tab = TAB_SVALKA
@@ -6781,7 +7519,6 @@ function onScriptTerminate(scr, quitGame)
         if metsearch then metsearch.enabled = false; metsearch.stopWalk() end
         if dirty then save_config() end
         if ohotaDirty then saveOhotaConfig() end
-        if svalka.saveTime then svalka.saveConfig() end
         if RadmirCars then RadmirCars.shutdown() end
     end
 end
