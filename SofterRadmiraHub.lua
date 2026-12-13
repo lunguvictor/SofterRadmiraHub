@@ -5386,20 +5386,71 @@ int FindClose(void* hFindFile);
         return l
     end
 
+    -- Трейсеры не пропадают: если машина за спиной или за краем экрана,
+    -- линия уходит к границе экрана в её сторону, а не скрывается.
     local function renderWh()
-        local px, py, pz = getCharCoordinates(PLAYER_PED)
+        local sw, sh = getScreenResolution()
+        local camX, camY, camZ = getActiveCameraCoordinates()
+        local atX, atY, atZ = getActiveCameraPointAt()
+        local fx, fy, fz = atX - camX, atY - camY, atZ - camZ
+        local fl = math.sqrt(fx * fx + fy * fy + fz * fz)
+        if fl < 0.0001 then return end
+        fx, fy, fz = fx / fl, fy / fl, fz / fl
+        -- оси камеры: вправо и вверх
+        local rx, ry = fy, -fx
+        local rl = math.sqrt(rx * rx + ry * ry)
+        if rl < 0.0001 then rx, ry, rl = 1, 0, 1 end
+        rx, ry = rx / rl, ry / rl
+        local ux, uy, uz = ry * fz, -rx * fz, rx * fy - ry * fx
+
         local col = whColorArgb()
-        local mx, my = convert3DCoordsToScreen(px, py, pz)
+        local px, py, pz = getCharCoordinates(PLAYER_PED)
+
+        -- начало линии: игрок на экране, а если он за камерой или вне кадра - низ по центру
+        local ox, oy = sw * 0.5, sh - 6
+        if (px - camX) * fx + (py - camY) * fy + (pz - camZ) * fz > 0.5 then
+            local sx0, sy0 = convert3DCoordsToScreen(px, py, pz)
+            if sx0 and sy0 and sx0 > 0 and sx0 < sw and sy0 > 0 and sy0 < sh then ox, oy = sx0, sy0 end
+        end
+
+        local myCar
+        if isCharInAnyCar(PLAYER_PED) then myCar = storeCarCharIsInNoSave(PLAYER_PED) end
+
+        local margin = 28
+        local hw, hh = sw * 0.5 - margin, sh * 0.5 - margin
         for _, veh in ipairs(getAllVehicles()) do
-            local model = getCarModel(veh)
-            if state.wh[model] then
-                local x, y, z = getCarCoordinates(veh)
-                if select(4, convert3DCoordsToScreenEx(x, y, z)) > 1 then
-                    local sx, sy = convert3DCoordsToScreen(x, y, z)
-                    renderDrawLine(sx, sy, mx, my, 2, col)
-                    local label = whLabel(model)
-                    renderFontDrawText(whFont, label, sx - renderGetFontDrawTextLength(whFont, label) / 2, sy, col)
-                end
+            if veh ~= myCar and state.wh[getCarModel(veh)] then
+                pcall(function()
+                    local model = getCarModel(veh)
+                    local x, y, z = getCarCoordinates(veh)
+                    local vx, vy, vz = x - camX, y - camY, z - camZ
+                    local dx, dy
+                    if vx * fx + vy * fy + vz * fz > 0.3 then
+                        local sx, sy = convert3DCoordsToScreen(x, y, z)
+                        dx, dy = sx - sw * 0.5, sy - sh * 0.5
+                    else
+                        -- за камерой: направление берём из осей камеры
+                        dx = vx * rx + vy * ry
+                        dy = -(vx * ux + vy * uy + vz * uz)
+                        if math.abs(dx) + math.abs(dy) < 0.001 then dy = 1 end
+                        local n = math.max(math.abs(dx), math.abs(dy))
+                        dx, dy = dx / n * 100000, dy / n * 100000
+                    end
+                    local k = math.max(math.abs(dx) / hw, math.abs(dy) / hh)
+                    local edge = k > 1
+                    if edge then dx, dy = dx / k, dy / k end
+                    local ex, ey = sw * 0.5 + dx, sh * 0.5 + dy
+
+                    renderDrawLine(ox, oy, ex, ey, 2, col)
+                    if edge then pcall(renderDrawPolygon, ex, ey, 5, 12, 0, col) end
+
+                    local dist = math.floor(math.sqrt((x - px) ^ 2 + (y - py) ^ 2 + (z - pz) ^ 2))
+                    local label = whLabel(model) .. ' ' .. dist .. 'm'
+                    local lw = renderGetFontDrawTextLength(whFont, label)
+                    local lx = math.max(4, math.min(sw - lw - 4, ex - lw / 2))
+                    local ly = math.max(4, math.min(sh - 20, edge and ey - 18 or ey))
+                    renderFontDrawText(whFont, label, lx, ly, col)
+                end)
             end
         end
     end
